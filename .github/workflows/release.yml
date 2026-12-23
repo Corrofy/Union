@@ -48,10 +48,10 @@ jobs:
         include:
           - runner: ubuntu-24.04
             arch: x86_64
-            target: x86_64-unknown-linux-gnu
+            target: x86_64-linux
           - runner: ubuntu-24.04-arm
             arch: aarch64
-            target: aarch64-unknown-linux-gnu
+            target: aarch64-linux
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -120,8 +120,8 @@ jobs:
           set -euo pipefail
           cd dist
           tag="$GITHUB_REF_NAME"
-          cp "union-$tag-x86_64-unknown-linux-gnu.tar.gz"  union-linux-x86_64.tar.gz
-          cp "union-$tag-aarch64-unknown-linux-gnu.tar.gz" union-linux-aarch64.tar.gz
+          cp "union-$tag-x86_64-linux.tar.gz"  union-linux-x86_64.tar.gz
+          cp "union-$tag-aarch64-linux.tar.gz" union-linux-aarch64.tar.gz
           ls -l
 
       # Name the inputs explicitly so SHA256SUMS can never list itself. Both
