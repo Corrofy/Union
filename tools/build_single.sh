@@ -8,10 +8,15 @@
 set -eu
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
-SRC="$ROOT/dist-app/linux-unpacked"
+SRC="${UNION_APP_DIR:-$ROOT/dist-app/linux-unpacked}"
+if [ ! -x "$SRC/union" ]; then
+  for d in "$ROOT"/dist-app/linux*-unpacked; do
+    if [ -x "$d/union" ]; then SRC="$d"; break; fi
+  done
+fi
 OUT="$ROOT/dist-app/union"
 [ -x "$SRC/union" ] || {
-  echo "tools/build_single.sh: no build at $SRC/union" >&2
+  echo "tools/build_single.sh: no build at $ROOT/dist-app/linux*-unpacked/union" >&2
   echo "Run 'npm run app:build' first." >&2
   exit 1
 }

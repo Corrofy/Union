@@ -134,7 +134,7 @@ Shortcuts are rebindable.
 ```bash
 npm run build        # TypeScript check + web UI bundle (web/dist)
 npm run app          # run the Electron app from a checkout
-npm run app:build    # unpacked Linux app in dist-app/linux-unpacked
+npm run app:build    # unpacked Linux app in dist-app/linux-unpacked (or linux-arm64-unpacked on aarch64)
 npm run app:single   # unpacked app + single-file dist-app/union
 npm run release      # release-stamped single file dist-app/union
 ```
@@ -142,7 +142,7 @@ npm run release      # release-stamped single file dist-app/union
 Outputs:
 
 - `web/dist/` — the web UI assets the Electron window loads.
-- `dist-app/linux-unpacked/union` — unpacked Electron app.
+- `dist-app/linux-unpacked/union` — unpacked Electron app (or `dist-app/linux-arm64-unpacked/union` on aarch64).
 - `dist-app/union` — one self-extracting Linux executable to share.
 
 The Electron app starts `server.ts` as a local sidecar, so all plugins and vault
