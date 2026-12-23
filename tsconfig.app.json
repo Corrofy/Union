@@ -1,0 +1,32 @@
+{
+  "compilerOptions": {
+    "paths": { "@/*": ["./web/src/*"], "@union": ["./web/src/api.ts"], "@plugins/*": ["./plugins/core/*"], "pdfjs-dist/build/pdf.mjs": ["./node_modules/pdfjs-dist/types/src/pdf.d.ts"] },
+    "incremental": true,
+    "tsBuildInfoFile": "./.tsbuild/tsconfig.app.tsbuildinfo",
+    "target": "es2023",
+    "lib": ["ES2023", "DOM"],
+    "module": "esnext",
+    "types": ["vite/client"],
+    "allowArbitraryExtensions": true,
+    "skipLibCheck": true,
+
+    /* Bundler mode */
+    "moduleResolution": "bundler",
+    "allowImportingTsExtensions": true,
+    "verbatimModuleSyntax": true,
+    "moduleDetection": "force",
+    "resolveJsonModule": true,
+    "noEmit": true,
+    "jsx": "react-jsx",
+
+    /* Linting */
+    "strict": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "erasableSyntaxOnly": true,
+    "noFallthroughCasesInSwitch": true
+  },
+  "include": ["web/src", "plugins", "tools/fixtures", "web/demo/boot.ts", "web/demo/sw.ts"],
+  // the backend (plugin.ts, import.ts, cli.ts) runs on Node: tsconfig.server.json
+  "exclude": ["plugins/core/terminal/claude-pictures", "plugins/**/plugin.ts", "plugins/**/import.ts", "plugins/**/cli.ts", "tools/fixtures/**/plugin.ts"]
+}

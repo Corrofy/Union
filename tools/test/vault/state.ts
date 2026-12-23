@@ -1,0 +1,22 @@
+import type { Any, VaultTest } from "./harness.ts"
+
+export default async ($: VaultTest) => {
+  const { api, check } = $
+  let [, s] = await api("GET", "state")
+  check("state loads", Array.isArray(s.people) && "vault" in s, Object.keys(s))
+  check("no problems in the vault", !s.vault.problems.length, s.vault.problems.slice(0, 3))
+  check("state: what kinds draw and keep (a person's Timeline; a note's UTC times), and only theirs",
+    JSON.stringify(s.kinds.people?.sections) === '["timeline"]' && JSON.stringify(s.kinds.notes?.stamps) === '["created","updated"]' && !s.kinds.notes.sections.length, s.kinds)
+  {
+    const [lc, topics] = await api("GET", "docs")
+    check("docs: every topic, the core's first", lc === 200 && topics[0].plugin === null && topics.some((t: Any) => t.id === "vault")
+      && topics.some((t: Any) => t.id === "people" && t.plugin === "people"), topics)
+    const [pc, people] = await api("GET", "docs/people")
+    check("docs: a plugin's whole AGENTS.md, then its blocks from the manifest", pc === 200 && people.includes("## People") && people.includes("`moving_to")
+      && !people.includes("<!-- docs -->") && people.includes("- `people-group`:"), people.slice(-400))
+    const [qc, query] = await api("GET", "docs/Database%20views")
+    check("docs: by a title's words", qc === 200 && query.startsWith("## Database views"), query.slice(0, 80))
+    const [nc, near] = await api("GET", "docs/peple")
+    check("docs: an unknown topic names the nearest", nc === 404 && near.error.includes("did you mean people"), near)
+  }
+}

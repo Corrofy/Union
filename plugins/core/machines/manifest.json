@@ -1,0 +1,17 @@
+{
+  "id": "machines",
+  "icon": "server",
+  "category": "system",
+  "offByDefault": true,
+  "requires": ["tabs"],
+  "name": "Machines",
+  "description": "Your other computers: their status, what they run, and their terminals.",
+  "tint": "teal",
+  "blocks": {
+    "machines": {
+      "description": "your other computers running Union, whether they answer and what they run",
+      "live": "the other machines' apps, asked live",
+      "options": {}
+    }
+  }
+}

@@ -1,0 +1,8 @@
+{
+  "name": "Zen",
+  "description": "Only what you're working on: the file, a sidebar icon and a search field. No file tree, tab bar or right sidebar; panes are cards and Glance looks at a link without leaving the page.",
+  "icon": "wind",
+  "tint": "teal",
+  "sort": 2,
+  "guide": "Example/Guide.md"
+}

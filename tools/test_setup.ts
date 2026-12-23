@@ -1,0 +1,142 @@
+// Set up Union on a made-up home folder: the desktop app's side (electron/setup.ts: Obsidian's vaults, vau without
+// Node) and `vau service` (core/service.ts). In npm test.
+import { execFileSync } from "node:child_process"
+import fs from "node:fs"
+import os from "node:os"
+import path from "node:path"
+import { fileURLToPath } from "node:url"
+import { check, exit, summary } from "./test/lib.ts"
+const t0 = Date.now()
+
+const S = await import("../electron/setup.ts")
+const { vauEntry } = await import("../core/appentry.ts")
+const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)))
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "union-setup-test-"))
+const home = path.join(tmp, "home")
+const put = (rel: string, text: string) => { const p = path.join(home, rel); fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, text); return p }
+// Node as "the app's executable": the shim runs bin/vau with it, as the app runs it with Electron.
+// (the Linux setup logic, whatever OS built this test)
+const w = { home, exe: process.execPath, vau: vauEntry({}), userData: path.join(tmp, "userData"), env: { UNION_USER_DATA: path.join(tmp, "userData") },
+  platform: process.platform === "win32" ? "linux" : process.platform }
+fs.mkdirSync(home, { recursive: true })
+
+// ---------- places, Obsidian ----------
+check("places: no iCloud Drive, Documents", S.places(w).icloud === null && S.places(w).documents === path.join(home, "Documents"))
+fs.mkdirSync(path.join(home, "Library/Mobile Documents/com~apple~CloudDocs"), { recursive: true })
+check("places: iCloud Drive when it's there", S.places(w).icloud?.endsWith("com~apple~CloudDocs"))
+check("obsidian: none without its config", S.obsidianVaults(w).length === 0)
+const ov = (n: string) => { const p = path.join(tmp, n); fs.mkdirSync(p, { recursive: true }); return p }
+put("Library/Application Support/obsidian/obsidian.json", JSON.stringify({ vaults: {
+  a: { path: ov("Old notes"), ts: 1 }, b: { path: ov("Work notes"), ts: 5, open: true }, c: { path: path.join(tmp, "Gone"), ts: 9 } } }))
+check("obsidian: its vaults that are there, last opened first", JSON.stringify(S.obsidianVaults(w).map((v) => v.name)) === '["Work notes","Old notes"]', S.obsidianVaults(w))
+put("Library/Application Support/obsidian/obsidian.json", "{not json")
+check("obsidian: a broken config is none", S.obsidianVaults(w).length === 0)
+fs.rmSync(path.join(home, "Library/Application Support/obsidian/obsidian.json"))
+put(".var/app/md.obsidian.Obsidian/config/obsidian/obsidian.json", JSON.stringify({ vaults: { a: { path: ov("Work notes"), ts: 1 } } }))
+check("obsidian: Linux's Flatpak config", JSON.stringify(S.obsidianVaults(w).map((v) => v.name)) === '["Work notes"]', S.obsidianVaults(w))
+put(".config/obsidian/obsidian.json", JSON.stringify({ vaults: { a: { path: ov("Old notes"), ts: 1 } } }))
+check("obsidian: Linux's own config first", JSON.stringify(S.obsidianVaults(w).map((v) => v.name)) === '["Old notes"]', S.obsidianVaults(w))
+fs.rmSync(path.join(home, ".config"), { recursive: true })
+fs.rmSync(path.join(home, ".var"), { recursive: true })
+put("AppData/Roaming/obsidian/obsidian.json", JSON.stringify({ vaults: { a: { path: ov("Win notes"), ts: 1 } } }))
+check("obsidian: Windows' config (%APPDATA%)", JSON.stringify(S.obsidianVaults(w).map((v) => v.name)) === '["Win notes"]', S.obsidianVaults(w))
+check("places: Documents where the system has it (Windows' may be OneDrive's)", S.places({ ...w, documents: path.join(home, "OneDrive", "Documents") }).documents === path.join(home, "OneDrive", "Documents"))
+fs.rmSync(path.join(home, "Library/Mobile Documents"), { recursive: true })
+fs.mkdirSync(path.join(home, "iCloudDrive"))
+check("places: iCloud for Windows' iCloud Drive", S.places(w).icloud === path.join(home, "iCloudDrive"))
+
+// ---------- vau ----------
+check("vau's entry: this code's bin/vau", vauEntry({}) === path.join(ROOT, "bin", "vau") && fs.existsSync(vauEntry({})))
+check("vau's entry: UNION_VAU_ENTRY names another", vauEntry({ UNION_VAU_ENTRY: "/opt/lighthouse/vau.mjs" }) === "/opt/lighthouse/vau.mjs")
+check("vau: not installed", S.vauStatus(w, []).path === null)
+const v1 = S.installVau(w)
+check("vau: written to ~/.local/bin", v1.path === path.join(home, ".local/bin/vau") && (process.platform === "win32" || (fs.statSync(v1.path).mode & 0o111) !== 0), v1)
+check("vau: again is nothing to do", S.installVau(w).did.startsWith("vau is already"))
+check("vau: on the PATH when ~/.local/bin is", S.vauStatus(w, [path.join(home, ".local/bin")]).onPath && !S.vauStatus(w, ["/usr/bin"]).onPath)
+if (process.platform !== "win32") {
+  const out = execFileSync(v1.path, ["--help"], { encoding: "utf8", env: { PATH: "/usr/bin:/bin", HOME: home } })
+  check("vau: runs with no node on the PATH", /vau: drive Union/.test(out), out.slice(0, 200))
+}
+check("vau: the shim runs vau's entry", fs.readFileSync(v1.path, "utf8").includes(vauEntry({})))
+check("vau: the shim passes the app's userData on", fs.readFileSync(v1.path, "utf8").includes(`UNION_USER_DATA='${w.userData}'`))
+// Someone else's vau in ~/.local/bin stays; ours goes in userData.
+const home2 = path.join(tmp, "home2"), w2 = { ...w, home: home2 }
+fs.mkdirSync(path.join(home2, ".local/bin"), { recursive: true })
+fs.writeFileSync(path.join(home2, ".local/bin/vau"), "#!/bin/sh\necho mine\n")
+const v2 = S.installVau(w2)
+check("vau: another program's vau is left as it is", fs.readFileSync(path.join(home2, ".local/bin/vau"), "utf8") === "#!/bin/sh\necho mine\n" && v2.path === path.join(w.userData, "bin/vau"), v2)
+check("vau: status says so", S.vauStatus(w2, []).other === path.join(home2, ".local/bin/vau") && S.vauStatus(w2, []).path === v2.path)
+
+// ---------- vau on Windows: the logic anywhere, on a made-up registry ----------
+const ww = { ...w, home: path.join(tmp, "winhome"), platform: "win32" }
+let reg: { value: string; expand: boolean } | null = { value: "%USERPROFILE%\\bin;C:\\Tools", expand: true }
+const fakeReg = { read: () => reg, write: (value: string, expand: boolean) => { reg = { value, expand } } }
+const wv = S.installVau(ww, fakeReg), wbin = S.winBin(ww)
+check("vau on Windows: vau.cmd (cmd, PowerShell) and the script (Git Bash) in the local AppData", wv.path === path.join(wbin, "vau.cmd") &&
+  fs.readFileSync(wv.path, "utf8").includes("\r\nsetlocal\r\n") && fs.readFileSync(path.join(wbin, "vau"), "utf8").startsWith("#!/bin/sh"), wv)
+check("vau on Windows: its folder goes at the end of the user's PATH, still a REG_EXPAND_SZ", reg?.value === `%USERPROFILE%\\bin;C:\\Tools;${wbin}` && reg.expand && /PATH/.test(wv.did), reg)
+check("vau on Windows: again is nothing to do", S.installVau(ww, fakeReg).did === `vau is already at ${wbin}` && reg?.value.split(";").length === 3)
+reg = { value: "C:\\Tools;%LOCALAPPDATA%\\Union\\bin\\", expand: false }
+check("vau on Windows: its folder through a %VAR% is there already", !S.addToPath(fakeReg, wbin, { localappdata: path.join(ww.home, "AppData", "Local") }) && reg.value === "C:\\Tools;%LOCALAPPDATA%\\Union\\bin\\")
+reg = { value: "C:\\Tools", expand: false }
+check("vau on Windows: a REG_SZ PATH stays one", S.addToPath(fakeReg, wbin) && !reg.expand && reg.value === `C:\\Tools;${wbin}`)
+reg = null
+check("vau on Windows: no PATH of the user's yet makes one", S.addToPath(fakeReg, wbin) && reg!.value === wbin && reg!.expand)
+check("vau on Windows: status reads the PATH's folders (any case, a trailing slash)", S.vauStatus(ww, [wbin.toUpperCase() + "\\"]).onPath && !S.vauStatus(ww, ["C:\\Tools"]).onPath && S.vauStatus(ww, []).path === wv.path)
+if (process.platform === "win32") {
+  const out = execFileSync("cmd.exe", ["/d", "/c", wv.path, "--help"], { encoding: "utf8", env: { SystemRoot: process.env.SystemRoot, PATH: "C:\\Windows\\System32" } })
+  check("vau on Windows: vau.cmd runs with no node on the PATH", /vau: drive Union/.test(out), out.slice(0, 200))
+}
+{
+  const { vauShims } = await import("../core/vaushims.ts")
+  const home = "C:\\Users\\Zoë", vars = { LOCALAPPDATA: `${home}\\AppData\\Local`, APPDATA: `${home}\\AppData\\Roaming`, USERPROFILE: home }
+  const zoe = vauShims({ exe: `${vars.LOCALAPPDATA}\\Programs\\union\\Union.exe`, script: `${vars.LOCALAPPDATA}\\Programs\\union\\resources\\app\\bin\\vau`,
+    env: { UNION_USER_DATA: `${vars.APPDATA}\\Union 100%` }, mark: "test", vars }, "win32")["vau.cmd"]
+  check("vau on Windows: vau.cmd names a home with more than ASCII through its variables (cmd reads it in the console's code page)", /^[\x00-\x7f]*$/.test(zoe) &&
+    zoe.includes('"%LOCALAPPDATA%\\Programs\\union\\Union.exe" "%LOCALAPPDATA%\\Programs\\union\\resources\\app\\bin\\vau" %*') &&
+    zoe.includes('set "UNION_USER_DATA=%APPDATA%\\Union 100%%"'), zoe)
+}
+check("vau on Windows: a made-up home never touches the registry", !/PATH/.test(S.installVau({ ...ww, home: path.join(tmp, "winhome2") }).did))
+
+// ---------- vau in WSL: the script, with a stand-in wslpath and Windows executable ----------
+if (process.platform !== "win32") {
+  const { wslShim } = await import("../core/vaushims.ts")
+  const fake = path.join(tmp, "wslbin"), there = path.join(tmp, "there.md")
+  fs.mkdirSync(fake, { recursive: true })
+  fs.writeFileSync(there, "")
+  fs.writeFileSync(path.join(fake, "wslpath"), `#!/bin/sh\ncase $1 in -u) echo '${path.join(fake, "exe")}' ;; -w) echo "W:$2" ;; esac\n`, { mode: 0o755 })
+  fs.writeFileSync(path.join(fake, "exe"), "#!/bin/sh\nprintf '%s\\n' \"$WSLENV\" \"$ELECTRON_RUN_AS_NODE\" \"$UNION_WSL\" \"$@\"\n", { mode: 0o755 })
+  const shim = path.join(tmp, "wslvau")
+  fs.writeFileSync(shim, wslShim({ exe: "C:\\Program Files\\Union\\Union.exe", script: "C:\\app\\bin\\vau", env: { UNION_USER_DATA: "C:\\Users\\alice\\AppData\\Roaming\\Union" }, mark: "test" }), { mode: 0o755 })
+  const lines = execFileSync(shim, ["read", there, `--from=${there}`, "/nowhere/x.md", "Notes/a b.md"], { encoding: "utf8",
+    env: { PATH: `${fake}:/usr/bin:/bin`, WSLENV: "MINE", WSL_DISTRO_NAME: "Ubuntu", UNION_VAULT: "/mnt/c/Vault", UNION_URL: "http://127.0.0.1:8800", HOME: home } }).split("\n")
+  const crossed = lines[0].split(":")
+  check("vau in WSL: Union's variables cross by WSLENV (the vault as a path), after the user's own", crossed[0] === "MINE" &&
+    ["ELECTRON_RUN_AS_NODE", "UNION_USER_DATA", "UNION_URL", "UNION_WSL", "UNION_VAULT/p"].every((v) => crossed.includes(v)) && !crossed.includes("UNION_VAULT"), lines[0])
+  check("vau in WSL: runs Windows' vau as Node, saying it's from WSL", lines[1] === "1" && lines[2] === "Ubuntu" && lines[3] === "C:\\app\\bin\\vau", lines)
+  check("vau in WSL: paths of files that are there go as Windows sees them, the rest as they are", JSON.stringify(lines.slice(4, 9)) === JSON.stringify(["read", `W:${there}`, `--from=W:${there}`, "/nowhere/x.md", "Notes/a b.md"]), lines)
+}
+const { wslText } = await import("../core/wsl.ts")
+const onDisk = new Set(["C:\\Users\\Alice Park\\Vault"])
+check("vau in WSL: the Windows paths it prints are WSL's (spaces and all, when they're there)", wslText("Vault: C:\\Users\\Alice Park\\Vault (open). Also C:\\x\\y and more, \\\\wsl.localhost\\Ubuntu\\home\\a.md", "Ubuntu", (p) => onDisk.has(p)) ===
+  "Vault: /mnt/c/Users/Alice Park/Vault (open). Also /mnt/c/x/y and more, /home/a.md")
+
+// ---------- vau service: the systemd user unit (nothing started) ----------
+const SV = await import("../core/service.ts")
+const so = { root: "/srv/vault ite", node: "/usr/bin/node", vault: "/home/alice/My Vault", port: 8800, home }
+const unit = SV.servicePlan(so)
+check("service: a systemd user unit, paths with spaces quoted, linger on", unit.file === path.join(home, ".config/systemd/user/union.service") &&
+  unit.text.includes('ExecStart="/usr/bin/node" "/srv/vault ite/server.ts"') && unit.text.includes("WorkingDirectory=/srv/vault ite\n") && unit.text.includes('Environment="UNION_VAULT=/home/alice/My Vault"') &&
+  unit.text.includes("WantedBy=default.target") && unit.start.some((c) => c[0] === "loginctl" && c[1] === "enable-linger"), unit.text)
+check("service: % is escaped for systemd", SV.servicePlan({ ...so, vault: "/v/100%" }).text.includes("UNION_VAULT=/v/100%%"))
+fs.mkdirSync(path.dirname(unit.file), { recursive: true })
+fs.writeFileSync(unit.file, unit.text)
+check("service: its vault and port read back from the unit", SV.serviceVault(home) === "/home/alice/My Vault" && SV.serviceEnv(home).PORT === "8800")
+const realNode = fs.realpathSync(process.execPath), binDir = path.join(tmp, "bin")
+fs.mkdirSync(binDir, { recursive: true })
+fs.symlinkSync(realNode, path.join(binDir, "node"))
+check("service: the node on PATH when it's this one (an upgrade keeps its name)", SV.stableNode(realNode, `/nowhere${path.delimiter}${binDir}`) === path.join(binDir, "node") &&
+  SV.stableNode(realNode, "/nowhere") === realNode)
+
+fs.rmSync(tmp, { recursive: true, force: true })
+await exit(summary("setup", t0))

@@ -1,0 +1,43 @@
+import { useMemo } from "react"
+import { KeyRound } from "lucide-react"
+import { encode } from "uqr"
+import { webPages } from "@union"
+import type { PasskeyAsk } from "./state"
+
+const SAY: Record<string, string> = {
+  scan: "Scan this with another device's camera. Bluetooth needs to be on, on both.",
+  connecting: "Connecting to your device…",
+  phone: "Continue on your device.",
+  "bluetooth-off": "Turn on Bluetooth on this computer to use a passkey from another device.",
+  "bluetooth-denied": "Union needs Bluetooth to find your device: allow it in your system's Bluetooth settings.",
+  unavailable: "Passkeys from another device aren't available here.",
+}
+
+export function Passkey({ ask }: { ask: PasskeyAsk }) {
+  const cancel = () => void Promise.resolve(webPages?.engine?.("passkey:cancel", ask.ask)).catch(() => {})
+  return (
+    <div className="absolute inset-0 flex flex-col items-center overflow-auto bg-background px-8 pt-16 pb-8 text-center" data-web-passkey={ask.state}>
+      <KeyRound className="size-8 text-tertiary" strokeWidth={1.5} />
+      <p className="mt-4 text-[15px] text-foreground">{ask.create ? `Save a passkey for ${ask.site} on another device` : `Sign in to ${ask.site} with another device`}</p>
+      <p className="mt-1 max-w-[340px] text-[13px] text-muted-foreground">{SAY[ask.state] ?? ""}</p>
+      {ask.state === "scan" && ask.qr && <Qr text={ask.qr} />}
+      <button type="button" onClick={cancel} data-web-passkey-cancel
+        className="mt-5 cursor-pointer rounded-[6px] border-[0.5px] border-border px-3 py-1.5 text-[13px] hover:bg-foreground/[0.06]">Cancel</button>
+    </div>
+  )
+}
+
+/** Dark on light whatever the theme: another device's camera reads it so. */
+export function Qr({ text }: { text: string }) {
+  const { path, size } = useMemo(() => {
+    const qr = encode(text, { ecc: "L", border: 2 })
+    let d = ""
+    qr.data.forEach((row, y) => row.forEach((on, x) => { if (on) d += `M${x} ${y}h1v1h-1z` }))
+    return { path: d, size: qr.size }
+  }, [text])
+  return (
+    <svg viewBox={`0 0 ${size} ${size}`} className="mt-5 aspect-square w-[220px] max-w-full shrink-0 rounded-[8px] bg-white" shapeRendering="crispEdges" role="img" aria-label="QR code for another device" data-web-passkey-qr={text}>
+      <path d={path} fill="black" />
+    </svg>
+  )
+}

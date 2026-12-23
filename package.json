@@ -1,0 +1,242 @@
+{
+  "name": "union",
+  "private": true,
+  "license": "Apache-2.0",
+  "version": "0.15.0",
+  "type": "module",
+  "engines": {
+    "node": ">=23.6"
+  },
+  "bin": {
+    "vau": "bin/vau"
+  },
+  "scripts": {
+    "prepare": "git config core.hooksPath .githooks || exit 0",
+    "dev": "vite",
+    "start": "node --max-semi-space-size=8 server.ts",
+    "build": "node tools/build.ts",
+    "build:demo": "vite build -c vite.demo.config.ts",
+    "test": "node tools/test.ts",
+    "check": "node tools/check_plugins.ts",
+    "smoke": "node web/qa/boot.mjs",
+    "qa": "node tools/qa.ts",
+    "verify": "node tools/verify.ts",
+    "lint": "oxlint",
+    "quality": "node tools/quality.ts",
+    "ratchet": "node tools/ratchet.ts",
+    "preview": "vite preview",
+    "app": "node electron/start.ts",
+    "app:build": "UNION_CLEAN_BUILD=1 npm run build && npm run smoke && UNION_CHANNEL=main node electron/stamp.ts && node tools/build_helpers.ts && electron-builder --dir -c electron/source.cjs",
+    "app:single": "npm run app:build && bash tools/build_single.sh",
+    "app:build:dev": "UNION_CLEAN_BUILD=1 npm run build && npm run smoke && UNION_CHANNEL=dev node electron/stamp.ts && node tools/build_helpers.ts && electron-builder --dir -c electron/dev.cjs",
+    "app:dev": "node electron/dev.ts",
+    "app:shell:dev": "node electron/dev.ts --install",
+    "app:install": "node electron/install.ts",
+    "release": "UNION_CLEAN_BUILD=1 npm run build && npm run smoke && UNION_RELEASE=1 node electron/stamp.ts && node tools/build_helpers.ts && electron-builder --dir -c electron/source.cjs && bash tools/build_single.sh",
+    "release:linux": "npm run release"
+  },
+  "dependencies": {
+    "@aiden0z/pptx-renderer": "1.3.0",
+    "@codemirror/autocomplete": "^6.20.3",
+    "@codemirror/commands": "^6.11.1",
+    "@codemirror/lang-html": "^6.4.12",
+    "@codemirror/lang-json": "^6.0.2",
+    "@codemirror/lang-markdown": "^6.5.2",
+    "@codemirror/lang-yaml": "^6.1.3",
+    "@codemirror/language": "^6.12.4",
+    "@codemirror/language-data": "^6.5.2",
+    "@codemirror/lint": "6.9.7",
+    "@codemirror/search": "^6.7.2",
+    "@codemirror/state": "^6.7.6",
+    "@codemirror/view": "^6.43.14",
+    "@dnd-kit/core": "^6.3.1",
+    "@dnd-kit/modifiers": "^9.0.0",
+    "@dnd-kit/sortable": "^10.0.0",
+    "@dnd-kit/utilities": "^3.2.2",
+    "@ghostery/adblocker-electron": "^2.20.1",
+    "@lezer/common": "^1.5.3",
+    "@lezer/highlight": "^1.2.5",
+    "@lezer/lr": "1.4.10",
+    "@lezer/markdown": "^1.7.2",
+    "@noble/hashes": "^2.4.0",
+    "@replit/codemirror-vim": "^6.4.0",
+    "@tailwindcss/node": "^4.3.3",
+    "@tailwindcss/oxide": "^4.3.3",
+    "@tailwindcss/vite": "^4.3.3",
+    "cn": "^0.4.0",
+    "d3-force": "^3.0.0",
+    "defuddle": "^0.19.5",
+    "docx-preview": "0.4.1",
+    "foliate-js": "1.0.1",
+    "gemoji": "^8.1.0",
+    "hash-wasm": "~4.12.0",
+    "ical.js": "^2.2.1",
+    "katex": "^0.19.0",
+    "linkedom": "^0.18.13",
+    "lucide-react": "^1.48.0",
+    "lz-string": "^1.5.0",
+    "maplibre-gl": "^6.11.2",
+    "marked": "^18.0.14",
+    "mermaid": "^12.2.0",
+    "node-pty": "1.2.0-beta.15",
+    "pdfjs-dist": "6.5.438",
+    "pele": "^1.6.0",
+    "perfect-freehand": "^1.2.3",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "rolldown": "^1.2.14",
+    "roughjs": "^4.6.6",
+    "sax": "1.6.1",
+    "sonner": "^2.0.8",
+    "style-mod": "^4.1.4",
+    "tailwindcss": "^4.3.3",
+    "tldts-experimental": "^7.4.19",
+    "turndown": "^7.2.4",
+    "tw-animate-css": "^1.4.0",
+    "ws": "^8.22.0",
+    "y-codemirror.next": "^0.3.6",
+    "y-protocols": "^1.0.7",
+    "yaml": "^2.9.1",
+    "yjs": "^13.6.33",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@electron/fuses": "^1.8.0",
+    "@oxlint/plugins": "1.85.0",
+    "@types/d3-force": "^3.0.10",
+    "@types/node": "^24.19.2",
+    "@types/react": "^19.2.18",
+    "@types/react-dom": "^19.2.7",
+    "@types/turndown": "^5.0.6",
+    "@types/ws": "^8.18.2",
+    "@vitejs/plugin-react": "^6.1.1",
+    "@xterm/addon-serialize": "^0.14.0",
+    "@xterm/headless": "^6.0.0",
+    "axe-core": "^4.14.0",
+    "buffer": "^6.0.3",
+    "electron": "^45.2.3",
+    "electron-builder": "^26.15.3",
+    "fast-check": "4.10.2",
+    "oxlint": "1.85.0",
+    "path-browserify": "^1.0.1",
+    "playwright-core": "^1.63.0",
+    "typescript": "~7.0.2",
+    "uqr": "^0.1.3",
+    "vite": "^8.3.4"
+  },
+  "main": "electron/shell/boot.mjs",
+  "description": "Union: a personal knowledge vault over Markdown files",
+  "homepage": "https://union.local",
+  "desktopName": "union.desktop",
+  "build": {
+    "appId": "app.union.desktop",
+    "productName": "Union",
+    "directories": {
+      "output": "dist-app"
+    },
+    "asar": false,
+    "electronLanguages": [
+      "en",
+      "en-US"
+    ],
+    "npmRebuild": false,
+    "afterPack": "electron/sign.cjs",
+    "publish": [],
+    "files": [
+      "package.json",
+      "README.md",
+      "screenshots/**",
+      "CHANGELOG.md",
+      "server.ts",
+      ".compile-cache/**",
+      "core/**",
+      "bundles/**",
+      "plugins/**",
+      "bin/**",
+      "electron/**",
+      "examples/vault/**",
+      "web/dist/**",
+      "web/public/**",
+      "web/src/index.css",
+      "web/src/shadcn.css",
+      "web/src/themes/**",
+      "!plugins/**/*.tsx",
+      "!**/node_modules/mermaid/dist/{mermaid.js,mermaid.min.js,mermaid.esm.mjs,mermaid.esm.min.mjs}",
+      "!**/node_modules/mermaid/dist/chunks/{mermaid.esm,mermaid.esm.min}/**",
+      "!**/node_modules/node-pty/prebuilds/win32/**",
+      "!**/node_modules/node-pty/prebuilds/darwin/**",
+      "!**/node_modules/**/*.map",
+      "!**/node_modules/**/*.d.{mts,cts}"
+    ],
+    "linux": {
+      "target": [
+        "dir",
+        "tar.gz"
+      ],
+      "category": "Office",
+      "icon": "web/public/icon-512.png",
+      "executableName": "union",
+      "synopsis": "Union: plain Markdown notes, linked and local",
+      "description": "Union reads a folder of Markdown files live: notes, links, backlinks, outlines and plugins.",
+      "maintainer": "Union",
+      "desktop": {
+        "entry": {
+          "StartupWMClass": "union"
+        }
+      },
+      "syncDesktopName": true,
+      "fileAssociations": [
+        {
+          "ext": [
+            "md",
+            "markdown"
+          ],
+          "name": "Markdown",
+          "mimeType": "text/markdown"
+        },
+        {
+          "ext": "csv",
+          "name": "CSV table",
+          "mimeType": "text/csv"
+        },
+        {
+          "ext": [
+            "html",
+            "htm"
+          ],
+          "name": "HTML page",
+          "mimeType": "text/html"
+        },
+        {
+          "ext": "txt",
+          "name": "Plain text",
+          "mimeType": "text/plain"
+        }
+      ]
+    },
+    "protocols": [
+      {
+        "name": "Union",
+        "schemes": [
+          "union"
+        ]
+      },
+      {
+        "name": "Web page",
+        "schemes": [
+          "http",
+          "https"
+        ],
+        "role": "Viewer"
+      }
+    ]
+  },
+  "allowScripts": {
+    "electron-winstaller": false,
+    "fsevents": false,
+    "node-pty": false
+  },
+  "overrides": {
+    "lodash-es": "^4.18.1"
+  }
+}

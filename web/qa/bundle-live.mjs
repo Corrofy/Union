@@ -1,0 +1,51 @@
+// A bundle applied with the app open draws what a reload does (Zen, Research).
+// WRITES the vault's settings: throwaway servers only.
+//   node web/qa/bundle-live.mjs <base url>
+import { spawnSync } from "node:child_process"
+import path from "node:path"
+import { ROOT, qa, until, wait } from "./lib/qa.mjs"
+
+const { args: [B], browser, check, watch, done } = await qa(import.meta.url)
+const NOTE = "Notes/How this vault works.md"
+
+function apply(id) {
+  const r = spawnSync(process.execPath, [path.join(ROOT, "bin/vau"), "bundle", "apply", id, "--code"], { encoding: "utf8", env: { ...process.env, UNION_URL: B.replace(/\/$/, "") } })
+  if (r.status !== 0) throw new Error(r.stderr || r.stdout)
+}
+
+const shell = (page) => page.evaluate(() => {
+  const out = {}
+  const SEL = ["[data-status-bar]", "[data-status-bar] [data-ambient]", "[data-steady]", "aside[data-side=left]", "aside[data-side=right]", "main", "[data-pane]", "section[data-pane-frame]:not([data-away])", "[data-tab-bar]", "[data-pane-bar]"]
+  for (const sel of SEL) document.querySelectorAll(sel).forEach((el, i) => {
+    const r = el.getBoundingClientRect()
+    if (r.width || r.height) out[`${sel}#${i}`] = [r.left, r.top, r.width, r.height].map(Math.round)
+  })
+  return out
+})
+const differ = (a, b) => [...new Set([...Object.keys(a), ...Object.keys(b)])]
+  .filter((k) => !a[k] || !b[k] || a[k].some((v, i) => Math.abs(v - b[k][i]) > 2)).map((k) => `${k}: live ${a[k] ?? "-"} / reload ${b[k] ?? "-"}`)
+
+const ctx = await browser.newContext({ viewport: { width: 1280, height: 820 } })
+const page = watch(await ctx.newPage(), { label: "bundle-live" })
+const go = async () => {
+  await page.goto(`${B}#file/${encodeURIComponent(NOTE)}`)
+  await until(() => page.locator("[data-status-bar]").count(), 10_000)
+  await wait(8000)
+}
+
+for (const [from, to] of [["zen", "research"], ["research", "zen"], ["zen", "research"], ["research", "zen"]]) {
+  apply(from)
+  await go()
+  apply(to)
+  await wait(4000)
+  const live = await shell(page)
+  await page.reload()
+  await until(() => page.locator("[data-status-bar]").count(), 10_000)
+  await wait(8000)
+  const fresh = await shell(page)
+  const d = differ(live, fresh)
+  check(`${from} to ${to}, applied live, draws the shell as a reload does`, !d.length, d)
+}
+
+await ctx.close()
+await done()

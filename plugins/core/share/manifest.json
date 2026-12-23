@@ -1,0 +1,8 @@
+{
+  "id": "share",
+  "icon": "share-2",
+  "category": "writing",
+  "alwaysOn": true,
+  "name": "Sharing",
+  "description": "Share one folder with someone by a link of their own: they read it in their browser, and comment or edit if you let them, as themselves. Nothing outside the folder reaches them. Links work once a machine of yours is reachable by guests, with a tunnel of its own."
+}

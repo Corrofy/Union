@@ -1,0 +1,16 @@
+import { definePlugin, today } from "@union"
+import { AgendaPanel } from "./Agenda"
+
+export default definePlugin({
+  blocks: { agenda: () => <AgendaPanel /> },
+  preview: () => <AgendaPanel />,
+  mockLive: () => {
+    const t = today()
+    return {
+      calendar: { configured: true, events: [
+        { calendar: "Personal", title: "Yoga", location: "", start: `${t}T18:00:00`, end: `${t}T19:30:00`, all_day: false },
+        { calendar: "Personal", title: "Call with Alex", location: "", start: `${t}T21:00:00`, end: `${t}T21:30:00`, all_day: false },
+      ] },
+    }
+  },
+})

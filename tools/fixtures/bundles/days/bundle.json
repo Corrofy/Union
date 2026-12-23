@@ -1,0 +1,7 @@
+{
+  "name": "Days",
+  "description": "A made-up bundle for tests and QA: it copies in its own plugin files (stand-ins), pins their pages and brings a dashboard and a guide.",
+  "icon": "sun",
+  "tint": "orange",
+  "guide": "Guides/How Days works.md"
+}

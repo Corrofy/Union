@@ -1,0 +1,280 @@
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type SyntheticEvent } from "react"
+import { ArrowUpRight, Download, SquareArrowOutUpRight, type LucideIcon } from "lucide-react"
+import { dateText } from "@/core/data"
+import { get } from "@/core/http"
+import { localCopy } from "@/core/justsaved"
+import { formatSize, kindIcon, kindName, type FileKind } from "@/core/filekinds"
+import { gone, openFile } from "@/core/files"
+import { saveFile, savesBySharing } from "@/core/savefile"
+import { useVaultChange } from "@/core/live"
+import { useRead } from "@/core/reading"
+import { playerFor } from "@/core/plugins"
+import { useStateFor } from "@/core/statefor"
+import { usePrefs } from "@/core/prefs"
+import { canOpenHere, openOnComputer } from "@/components/FileActions"
+import { cn, plural } from "@/lib/utils"
+import { Button, buttonClass } from "@/components/Button"
+import workerSrc from "pdfjs-dist/build/pdf.worker.min.mjs?url"
+
+type PdfLib = typeof import("pdfjs-dist/build/pdf.mjs")
+type PdfDoc = Awaited<ReturnType<PdfLib["getDocument"]>["promise"]>
+
+export type FileInfo = { path: string; kind: FileKind; size: number; mtime: number; ctime: number; pages?: number | null }
+
+// Safari draws HEIC photos itself; Chrome, and so Electron, doesn't.
+const drawsHeic = /AppleWebKit/.test(navigator.userAgent) && !/Chrome|Chromium|Edg\/|Electron|Android/.test(navigator.userAgent)
+
+/** The address of a file's bytes (a vault path, or an outside file's absolute path). An iPhone photo (HEIC) a browser
+ *  can't draw comes as JPEG, made on the server (core/heic.ts); a download is always the file itself. */
+export const rawUrl = (path: string, opts: { download?: boolean; v?: number } = {}) =>
+  (!opts.download && !opts.v && localCopy(path)) ||
+  `api/raw/${encodeURIComponent(path.split("/").pop()!)}?path=${encodeURIComponent(path)}${opts.download ? "&download=1" : !drawsHeic && /\.(heic|heif)$/i.test(path) ? "&as=jpeg" : ""}${opts.v ? `&v=${opts.v}` : ""}`
+
+export const thumbUrl = (path: string, px: number, v: number) =>
+  `api/raw/${encodeURIComponent(path.split("/").pop()!)}?path=${encodeURIComponent(path)}&thumb=${px}&v=${Math.round(v)}`
+
+export function useFileInfo(path: string) {
+  const [n, setN] = useState(0)
+  const read = useRead(() => get<FileInfo>(`file/info?path=${encodeURIComponent(path)}`), [path, n])
+  useVaultChange(() => setN((x) => x + 1), [path])
+  return [read.value ?? null, n, read.error !== undefined && gone(read.error), read] as const
+}
+
+export function useFill(on: boolean) {
+  const ref = useRef<HTMLDivElement>(null)
+  const [h, setH] = useState<number | null>(null)
+  useLayoutEffect(() => {
+    if (!on) return
+    const fit = () => {
+      const top = ref.current?.getBoundingClientRect().top ?? 0
+      const scroller = ref.current?.closest("[data-pane], [data-stacked]")
+      const off = scroller ? scroller.scrollTop : window.scrollY
+      setH(Math.max(280, window.innerHeight - Math.max(0, top + off) - 24))
+    }
+    fit()
+    addEventListener("resize", fit)
+    return () => removeEventListener("resize", fit)
+  }, [on])
+  return [ref, h] as const
+}
+
+const primary = buttonClass({ look: "primary" }), secondary = buttonClass()
+
+export function FileCard({ path, info, note, children }: { path: string; info: FileInfo | null; note?: ReactNode; children?: ReactNode }) {
+  const Icon = kindIcon(path)
+  const name = path.split("/").pop()!
+  const modified = info ? dateText(new Date(info.mtime), { day: "numeric", month: "short", year: "numeric" }) : null
+  const here = canOpenHere()
+  return (
+    <div className="mx-auto flex max-w-md flex-col items-center px-4 py-10 text-center" data-file-card>
+      <Icon className="size-14 text-muted-foreground" strokeWidth={1.25} />
+      <p className="mt-3 text-[17px] font-semibold break-all">{name}</p>
+      <p className="mt-1 text-[15px] text-muted-foreground md:text-[13px]">
+        {[kindName(path), info && formatSize(info.size), info?.pages ? `${plural(info.pages, "page")}` : null, modified && `modified ${modified}`].filter(Boolean).join(" · ")}
+      </p>
+      {note && <p className="mt-2 text-[15px] text-muted-foreground md:text-[13px]">{note}</p>}
+      <div className="mt-5 flex flex-wrap justify-center gap-2">
+        {children}
+        {here && (
+          <Button look={children ? "secondary" : "primary"} onClick={() => openOnComputer(path)}>
+            <SquareArrowOutUpRight className="size-4" strokeWidth={2} />Open in default app
+          </Button>
+        )}
+        <a href={rawUrl(path, { download: true })} download={name} className={here || children ? secondary : primary}
+          onClick={(e) => { if (savesBySharing) { e.preventDefault(); saveFile(e.currentTarget.href, name) } }}>
+          <Download className="size-4" strokeWidth={2} />Download
+        </a>
+      </div>
+    </div>
+  )
+}
+
+export function ImageView({ path, info, v, page, onSize }: { path: string; info: FileInfo | null; v: number; page: boolean; onSize: (w: number, h: number) => void }) {
+  const [zoom, setZoom] = useState(false)
+  const [failed, setFailed] = useStateFor([v], () => false)
+  const [ref, h] = useFill(page)
+  if (failed) return <FileCard path={path} info={info} note="This browser can't show this image." />
+  return (
+    <div ref={ref} className={cn("flex rounded-[10px]", zoom ? "overflow-auto" : "items-center justify-center overflow-hidden", !page && "max-h-[75vh]")}
+      style={h ? { height: h } : undefined} data-image-view>
+      <img src={rawUrl(path, { v })} alt={path.split("/").pop()} draggable={false}
+        onLoad={(e) => onSize(e.currentTarget.naturalWidth, e.currentTarget.naturalHeight)} onError={() => setFailed(true)}
+        onClick={() => setZoom((z) => !z)} data-zoomed={zoom || undefined}
+        className={cn("select-none", zoom ? "m-auto max-w-none cursor-zoom-out" : "max-h-full max-w-full cursor-zoom-in object-contain", !page && !zoom && "max-h-[75vh]")} />
+    </div>
+  )
+}
+
+function usePdfDocument(path: string, v: number) {
+  const [lib, setLib] = useState<PdfLib | null>(null)
+  const [doc, setDoc] = useState<PdfDoc | null>(null)
+  const [failed, setFailed] = useState(false)
+  useEffect(() => {
+    let alive = true
+    void import("pdfjs-dist/build/pdf.mjs").then((m) => { if (alive) setLib(m) })
+    return () => { alive = false }
+  }, [])
+  useEffect(() => {
+    if (!lib) return
+    lib.GlobalWorkerOptions.workerSrc = workerSrc
+    let alive = true
+    const task = lib.getDocument({ url: rawUrl(path, { v }) })
+    void task.promise.then((d) => { if (alive) setDoc(d) }, () => { if (alive) setFailed(true) })
+    return () => { alive = false; void task.destroy() }
+  }, [lib, path, v])
+  return { doc, failed }
+}
+
+function PdfPage({ doc, n, width, zoom }: { doc: PdfDoc; n: number; width: number; zoom: number }) {
+  const canvas = useRef<HTMLCanvasElement>(null)
+  useEffect(() => {
+    let alive = true, task: { cancel(): void; promise: Promise<void> } | null = null
+    void doc.getPage(n).then((p) => {
+      if (!alive || !canvas.current) return
+      const dpr = Math.min(2, devicePixelRatio || 1)
+      const viewport = p.getViewport({ scale: (width / p.getViewport({ scale: 1 }).width) * zoom * dpr })
+      canvas.current.width = Math.floor(viewport.width)
+      canvas.current.height = Math.floor(viewport.height)
+      canvas.current.style.width = `${Math.floor(viewport.width / dpr)}px`
+      canvas.current.style.height = `${Math.floor(viewport.height / dpr)}px`
+      task = p.render({ canvas: canvas.current, viewport })
+      void task.promise.then(() => p.cleanup(), () => {})
+    })
+    return () => { alive = false; task?.cancel() }
+  }, [doc, n, width, zoom])
+  return <canvas ref={canvas} data-pdf-page={n} className="mx-auto block bg-white shadow-sm" />
+}
+
+/** Only the pages: a continuous column, fit to the width, with Ctrl+wheel and Ctrl+plus/minus to zoom, Ctrl+0 to reset. */
+export function PdfView({ path, info, v, page }: { path: string; info: FileInfo | null; v: number; page: boolean }) {
+  const { doc, failed } = usePdfDocument(path, v)
+  const [zoom, setZoom] = useState<number | null>(null)
+  const [width, setWidth] = useState(0)
+  const box = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const el = box.current
+    if (!el) return
+    const fit = () => setWidth(Math.max(200, el.clientWidth - 32))
+    fit()
+    const observer = new ResizeObserver(fit)
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [])
+  useEffect(() => { box.current?.focus({ preventScroll: true }) }, [])
+  const step = useCallback((up: boolean) => setZoom((z) => Math.min(8, Math.max(0.25, (z ?? 1) * (up ? 1.15 : 1 / 1.15)))), [])
+  const wheelDelta = useRef(0), wheelFrame = useRef(0)
+  useEffect(() => () => { if (wheelFrame.current) cancelAnimationFrame(wheelFrame.current) }, [])
+  useEffect(() => {
+    const el = box.current
+    if (!el) return
+    const wheel = (e: WheelEvent) => {
+      if (!e.ctrlKey) return
+      e.preventDefault()
+      const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? el.clientHeight : 1
+      wheelDelta.current += e.deltaY * unit
+      if (wheelFrame.current) return
+      wheelFrame.current = requestAnimationFrame(() => {
+        wheelFrame.current = 0
+        const delta = wheelDelta.current
+        wheelDelta.current = 0
+        if (!delta) return
+        const factor = Math.exp(-Math.max(-400, Math.min(400, delta)) / 500)
+        setZoom((z) => Math.min(8, Math.max(0.25, (z ?? 1) * factor)))
+      })
+    }
+    el.addEventListener("wheel", wheel, { passive: false })
+    return () => el.removeEventListener("wheel", wheel)
+  }, [])
+  const keys = (e: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (!e.ctrlKey && !e.metaKey) return
+    if (e.key === "0") { e.preventDefault(); setZoom(null) }
+    else if (e.key === "+" || e.key === "=") { e.preventDefault(); step(true) }
+    else if (e.key === "-" || e.key === "_") { e.preventDefault(); step(false) }
+  }
+  if (failed) return <FileCard path={path} info={info} note="This PDF can't be shown here." />
+  return (
+    <div ref={box} tabIndex={0} data-pdf-view data-zoom={zoom ?? "fit"} onKeyDown={keys}
+      className={cn("flex flex-col items-center gap-4 bg-foreground/[0.04] px-4 py-5 outline-none", page && "min-h-full")}>
+      {doc && width > 0 && Array.from({ length: doc.numPages }, (_, i) => (
+        <PdfPage key={`${path}:${v}:${i}`} doc={doc} n={i + 1} width={width} zoom={zoom ?? 1} />
+      ))}
+    </div>
+  )
+}
+
+function useSoundOnly(path: string) {
+  const [sound, setSound] = useStateFor([path], () => false)
+  const check = (e: SyntheticEvent<HTMLMediaElement>) => {
+    const el = e.currentTarget
+    if (el instanceof HTMLVideoElement && el.videoWidth === 0 && el.videoHeight === 0) setSound(true)
+  }
+  return [sound, check] as const
+}
+
+export function PlayerView({ path, info, v, video, onDuration }: { path: string; info: FileInfo | null; v: number; video: boolean; onDuration: (s: number) => void }) {
+  const [failed, setFailed] = useStateFor([path, v], () => false)
+  const [sound, check] = useSoundOnly(path)
+  const Player = playerFor(usePrefs().disabled)
+  if (failed) return <FileCard path={path} info={info} note="This browser can't play this file." />
+  if (Player) return <Player path={path} video={video} place="page" v={v} onDuration={onDuration} onFail={() => setFailed(true)} />
+  const common = { src: rawUrl(path, { v }), controls: true, preload: "metadata", onError: () => setFailed(true),
+    onLoadedMetadata: (e: SyntheticEvent<HTMLMediaElement>) => { onDuration(e.currentTarget.duration); check(e) } }
+  if (video && !sound) return <video {...common} playsInline className="mx-auto max-h-[75vh] w-full rounded-[10px] bg-foreground/[0.04]" />
+  const Icon = kindIcon(path)
+  return (
+    <div className="mx-auto flex max-w-md flex-col items-center py-10">
+      <Icon className="size-14 text-muted-foreground" strokeWidth={1.25} />
+      <p className="mt-3 mb-5 text-[17px] font-semibold break-all">{path.split("/").pop()}</p>
+      <audio {...common} className="w-full" />
+    </div>
+  )
+}
+
+export function EmbedHead({ path, icon: Icon, name }: { path: string; icon: LucideIcon; name: string }) {
+  return (
+    <button type="button" data-opens onClick={(e) => openFile(path, { newTab: e.metaKey || e.ctrlKey })} data-hold-menu
+      className="flex h-9 w-full cursor-pointer items-center gap-1.5 px-3 text-left text-[13px] font-semibold text-muted-foreground hover:text-foreground">
+      <Icon className="size-4 shrink-0" strokeWidth={2.25} />
+      <span className="min-w-0 flex-1 truncate">{name}</span>
+      <ArrowUpRight className="size-3.5 shrink-0" strokeWidth={2.25} />
+    </button>
+  )
+}
+
+export function MediaEmbed({ path, height, fill }: { path: string; height?: number; fill?: boolean }) {
+  const [sound, check] = useSoundOnly(path)
+  const pdf = /\.pdf$/i.test(path), video = !sound && /\.(mp4|m4v|mov|webm|ogv)$/i.test(path)
+  const Icon = kindIcon(path)
+  const Player = playerFor(usePrefs().disabled)
+  if (pdf) return (
+    <div className={cn("glass overflow-hidden rounded-[12px]", fill && "flex size-full items-center")} data-hold-menu data-media-embed={path}>
+      <EmbedHead path={path} icon={Icon} name={path.split("/").pop()!} />
+    </div>
+  )
+  if (Player) {
+    const player = <Player path={path} video={video} place={fill ? "fill" : "embed"} height={height} />
+    return fill ? <div className="flex size-full items-center justify-center overflow-hidden" data-media-embed={path}>{player}</div>
+      : <div className="glass overflow-hidden rounded-[12px]" data-hold-menu data-media-embed={path}><EmbedHead path={path} icon={Icon} name={path.split("/").pop()!} />{player}</div>
+  }
+  if (fill) {
+    return (
+      <div className="flex size-full items-center justify-center overflow-hidden" data-media-embed={path}>
+        {video ? (
+          <video src={rawUrl(path)} controls playsInline preload="metadata" onLoadedMetadata={check} className="block size-full object-contain" />
+        ) : (
+          <div className="w-full px-3"><audio src={rawUrl(path)} controls preload="metadata" className="w-full" /></div>
+        )}
+      </div>
+    )
+  }
+  return (
+    <div className="glass overflow-hidden rounded-[12px]" data-hold-menu>
+      <EmbedHead path={path} icon={Icon} name={path.split("/").pop()!} />
+      {video ? (
+        <video src={rawUrl(path)} controls playsInline preload="metadata" onLoadedMetadata={check} className="block w-full" style={height ? { height } : undefined} />
+      ) : (
+        <div className="px-3 pb-3"><audio src={rawUrl(path)} controls preload="metadata" className="w-full" /></div>
+      )}
+    </div>
+  )
+}

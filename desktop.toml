@@ -1,0 +1,10 @@
+[desktop]
+name = "Union"
+comment = "Local-first Markdown vault"
+exec = "union %U"
+icon = "union"
+type = "Application"
+terminal = false
+categories = ["Office", "Utility", "TextEditor"]
+mime_types = ["text/markdown", "x-scheme-handler/union"]
+startup_wm_class = "union"

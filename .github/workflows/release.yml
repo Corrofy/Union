@@ -1,0 +1,228 @@
+# Release builds, triggered by pushing a `v*` tag to GitHub.
+#
+#   git tag -a v0.15.0 -m "Union 0.15.0" && git push origin v0.15.0
+#
+# Each Linux runner builds the `union` single-file app for its own architecture and uploads one
+# archive; the final job collects them, writes SHA256SUMS, attests provenance, and publishes the
+# release with notes generated from the commits since the previous tag. A tag with a hyphen in
+# it (v0.15.0-rc1) is published as a prerelease.
+
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+  # Build provenance attestations for the archives (Sigstore, through GitHub).
+  id-token: write
+  attestations: write
+
+jobs:
+  # Fail before spending two build slots if the tag and package.json version disagree: the
+  # archives are named from the tag and the app reports the manifest version, so they must match.
+  version:
+    name: Tag matches package.json
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Compare
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          manifest=$(node -p 'require("./package.json").version')
+          echo "tag=$tag manifest=$manifest"
+          if [ "$tag" != "$manifest" ]; then
+            echo "::error::tag $GITHUB_REF_NAME does not match package.json version $manifest"
+            exit 1
+          fi
+
+  build:
+    name: ${{ matrix.target }}
+    needs: version
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: x86_64
+            target: x86_64-unknown-linux-gnu
+          - runner: ubuntu-24.04-arm
+            arch: aarch64
+            target: aarch64-unknown-linux-gnu
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+      - run: npm ci
+      - uses: ./.github/actions/apt-cache
+        with:
+          name: release
+      - run: npx playwright-core install --with-deps chromium
+      - uses: ./.github/actions/apt-cache
+        with:
+          name: release
+          save: "true"
+      - run: npm run release
+
+      - name: Package
+        shell: bash
+        run: |
+          set -euo pipefail
+          name="union-${GITHUB_REF_NAME}-${{ matrix.target }}"
+          mkdir -p "dist/$name"
+          cp dist-app/union "dist/$name/union"
+          chmod 755 "dist/$name/union"
+          # A Linux desktop reads the icon out of the icon theme, not out of
+          # the binary, so the archive carries the entry, the hicolor theme
+          # and the installer that puts both under ~/.local/share.
+          cp tools/linux-desktop/install.sh "dist/$name/install.sh"
+          chmod 755 "dist/$name/install.sh"
+          cp resources/linux/union.desktop "dist/$name/union.desktop"
+          cp -r resources/linux/icons "dist/$name/icons"
+          cp README.md LICENSE NOTICE "dist/$name/"
+          cd dist
+          tar czf "$name.tar.gz" "$name"
+          rm -rf "$name"
+          ls -l
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: union-${{ matrix.target }}
+          path: dist/*
+          if-no-files-found: error
+
+  publish:
+    name: Publish release
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+
+      # A versionless copy of each archive. GitHub resolves
+      # /releases/latest/download/<name> by exact file name, so an address that
+      # survives the next tag needs a name with no version in it. The versioned
+      # names stay beside them, because a file sitting in a downloads folder
+      # should still say which release it came from.
+      - name: Stable download names
+        run: |
+          set -euo pipefail
+          cd dist
+          tag="$GITHUB_REF_NAME"
+          cp "union-$tag-x86_64-unknown-linux-gnu.tar.gz"  union-linux-x86_64.tar.gz
+          cp "union-$tag-aarch64-unknown-linux-gnu.tar.gz" union-linux-aarch64.tar.gz
+          ls -l
+
+      # Name the inputs explicitly so SHA256SUMS can never list itself. Both
+      # names of each archive are listed, so `sha256sum -c --ignore-missing`
+      # checks out whichever of the two the reader downloaded.
+      - name: Checksums
+        run: |
+          set -euo pipefail
+          cd dist
+          find . -maxdepth 1 -type f ! -name SHA256SUMS -printf '%P\n' \
+            | sort | xargs sha256sum > SHA256SUMS
+          cat SHA256SUMS
+
+      # Provenance for every archive, signed by GitHub's Sigstore instance and
+      # tied to this workflow run and commit. Needs no secret. Verify with
+      #   gh attestation verify <archive> --repo Corrofy/Union
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@v4
+        with:
+          # The versioned archives alone: the stable-named copies above are
+          # byte-identical, and an attestation is looked up by digest, so
+          # `gh attestation verify` accepts either name against this one subject.
+          subject-path: |
+            dist/union-${{ github.ref_name }}-*.tar.gz
+
+      # A detached GPG signature over SHA256SUMS when the maintainer's key is
+      # in the repository secrets (GPG_SIGNING_KEY: the armored private key,
+      # GPG_PASSPHRASE: its passphrase, may be empty). Without the key the
+      # release is published unsigned and its notes say so.
+      - name: Sign checksums
+        id: sign
+        env:
+          GPG_SIGNING_KEY: ${{ secrets.GPG_SIGNING_KEY }}
+          GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
+        run: |
+          set -euo pipefail
+          if [ -z "$GPG_SIGNING_KEY" ]; then
+            echo "no GPG_SIGNING_KEY secret; publishing unsigned"
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          export GNUPGHOME=$(mktemp -d)
+          printf '%s' "$GPG_SIGNING_KEY" | gpg --batch --import
+          fpr=$(gpg --batch --list-secret-keys --with-colons | awk -F: '/^fpr/{print $10; exit}')
+          gpg --batch --yes --pinentry-mode loopback --passphrase "$GPG_PASSPHRASE" \
+            --local-user "$fpr" --armor --detach-sign --output dist/SHA256SUMS.asc dist/SHA256SUMS
+          gpg --batch --verify dist/SHA256SUMS.asc dist/SHA256SUMS
+          echo "signed=true" >> "$GITHUB_OUTPUT"
+          echo "fingerprint=$fpr" >> "$GITHUB_OUTPUT"
+
+      - name: Release notes
+        run: |
+          set -euo pipefail
+          tag="$GITHUB_REF_NAME"
+          prev=$(git describe --tags --abbrev=0 "$tag^" 2>/dev/null || true)
+          {
+            if [ -n "$prev" ]; then
+              echo "## Changes since $prev"
+              echo
+              git log --no-merges --reverse --pretty='- %s' "$prev..$tag"
+            else
+              echo "First tagged release."
+            fi
+            echo
+            echo "## Binaries"
+            echo
+            echo "Builds of the \`union\` Linux app. Each archive holds the single-file \`union\`"
+            echo "binary, \`union.desktop\`, the hicolor icons, and \`install.sh\` to add Union"
+            echo "to the desktop menu and icon theme."
+            echo
+            echo "Each archive is here twice: once named for this tag, and once under a"
+            echo "name with no version in it, which is the address that always points at"
+            echo "the newest release:"
+            echo
+            echo "- <https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/union-linux-x86_64.tar.gz>"
+            echo "- <https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/union-linux-aarch64.tar.gz>"
+            echo
+            echo "Verify with \`sha256sum -c SHA256SUMS\` and"
+            echo "\`gh attestation verify <archive> --repo ${GITHUB_REPOSITORY}\`."
+            if [ "${{ steps.sign.outputs.signed }}" = "true" ]; then
+              echo "\`SHA256SUMS.asc\` is a detached GPG signature by key"
+              echo "\`${{ steps.sign.outputs.fingerprint }}\`: \`gpg --verify SHA256SUMS.asc SHA256SUMS\`."
+            else
+              echo "This release's checksums are not GPG-signed."
+            fi
+            echo "Unpack it and run \`./install.sh\`, or run \`./union /path/to/vault\`."
+          } > notes.md
+          cat notes.md
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="$GITHUB_REF_NAME"
+          case "$tag" in
+            *-*) pre=--prerelease ;;
+            *)   pre= ;;
+          esac
+          gh release create "$tag" \
+            --title "Union ${tag#v}" \
+            --notes-file notes.md \
+            $pre \
+            dist/*

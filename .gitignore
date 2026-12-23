@@ -1,0 +1,36 @@
+# Dependencies and build outputs
+node_modules/
+dist-app/
+dist-test/
+web/dist/
+web/dist-demo/
+web/qa/shots/
+.tsbuild/
+.compile-cache/
+electron/bin/
+plugins/core/audio-recorder/bin/
+plugins/core/sync-conflicts/bin/
+electron/build.json
+electron/shell.json
+electron/cli.json
+
+# Local data / state
+data/
+.union/
+.obsidian/
+CLAUDE.local.md
+
+# OS / editor junk
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+
+# Secrets / local env (never commit)
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.pfx
+*.keystore

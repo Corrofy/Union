@@ -1,0 +1,163 @@
+# Union builds and runs on Linux/Wayland only. Every push to main and pull request:
+# build, check and test on Ubuntu; transfer.yml measures what it moves. Nightly: every UI
+# QA script too, so they don't rot (`-f scripts="a b"`: only those).
+# A try/ branch (tools/try.ts: a change tried before it lands) runs the tests only.
+name: CI
+on:
+  push:
+    branches: [main, "try/**", "!try/*-skip-linux*"]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      scripts:
+        description: QA scripts to run (all when empty)
+        required: false
+  schedule:
+    - cron: "17 5 * * *" # (off the hour: GitHub delays, and may drop, runs on it)
+# A pull request's (or try branch's) newer push cancels its older run; main's runs finish.
+concurrency:
+  group: ci-${{ github.ref }}${{ github.event_name == 'schedule' && '-nightly' || github.event_name == 'workflow_dispatch' && '-qa' || '' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || startsWith(github.ref, 'refs/heads/try/') }}
+jobs:
+  # The vault tests and every other suite run in two parts on their own runners.
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [vault, rest]
+    runs-on: ubuntu-24.04
+    timeout-minutes: ${{ startsWith(github.ref, 'refs/heads/try/') && 15 || 45 }}
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: 1
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 26
+          cache: npm
+      - run: npm ci
+      - if: ${{ matrix.part == 'rest' }}
+        run: npm run check
+      - if: ${{ !cancelled() }}
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-linux-${{ runner.arch }}-${{ hashFiles('node_modules/playwright-core/package.json') }}
+      - uses: ./.github/actions/apt-cache
+        with:
+          name: test
+      # A machine has its own libraries; a runner's clean image needs them installed once (sudo steps aren't replayed on a machine).
+      - if: ${{ !cancelled() }}
+        run: sudo npx playwright-core install-deps chromium
+      - if: ${{ !cancelled() }}
+        run: npx playwright-core install chromium
+      # Linux's thumbnails are what's on PATH: core/thumbs.ts' converters.
+      - if: ${{ !cancelled() }}
+        run: sudo apt-get install -y --no-install-recommends imagemagick poppler-utils ffmpeg
+      - uses: ./.github/actions/apt-cache
+        with:
+          name: test
+          save: "true"
+      - if: ${{ !cancelled() }}
+        run: npm run build
+      - if: ${{ !cancelled() }}
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: tools/.runs
+          key: test-runs-linux-${{ matrix.part }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: test-runs-linux-${{ matrix.part }}-
+      - if: ${{ !cancelled() && matrix.part == 'vault' }}
+        run: node tools/test_vault.ts --jobs 8
+      - if: ${{ !cancelled() && matrix.part == 'rest' }}
+        run: npm test -- --except test_vault
+      - if: ${{ !cancelled() && matrix.part == 'rest' }}
+        run: npm run smoke
+      - if: ${{ !cancelled() }}
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: tools/.runs
+          key: test-runs-linux-${{ matrix.part }}-${{ github.run_id }}-${{ github.run_attempt }}
+  ratchet:
+    if: (github.event_name == 'push' && !startsWith(github.ref, 'refs/heads/try/')) || github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: 1
+      BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.ref == 'refs/heads/main' && github.event.before || '' }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 26
+          cache: npm
+      - run: npm ci
+      - run: |
+          if [ -n "$BASE" ] && [ "${BASE//0/}" != "" ]; then node tools/ratchet.ts --base "$BASE"
+          else git fetch -q origin main && node tools/ratchet.ts; fi
+  demo:
+    if: ${{ !startsWith(github.ref, 'refs/heads/try/') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: 1
+    defaults:
+      run:
+        working-directory: union
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          path: union
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: union/package-lock.json
+      - run: npm ci
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-webkit-linux-${{ runner.arch }}-${{ hashFiles('union/node_modules/playwright-core/package.json') }}
+      - uses: ./union/.github/actions/apt-cache
+        with:
+          name: demo
+      - run: npx playwright-core install --with-deps chromium webkit
+      - uses: ./union/.github/actions/apt-cache
+        with:
+          name: demo
+          save: "true"
+      - run: npm run qa -- demo
+  qa:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 26
+          cache: npm
+      - run: npm ci
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-webkit-linux-${{ runner.arch }}-${{ hashFiles('node_modules/playwright-core/package.json') }}
+      - uses: ./.github/actions/apt-cache
+        with:
+          name: qa
+      - run: npx playwright-core install --with-deps chromium webkit
+      - run: sudo apt-get install -y xvfb ffmpeg
+      - uses: ./.github/actions/apt-cache
+        with:
+          name: qa
+          save: "true"
+      - run: npm run build
+      - run: node tools/qa.ts --lint
+      - run: xvfb-run -a npm run qa -- $SCRIPTS
+        env:
+          SCRIPTS: ${{ inputs.scripts }}
+      - if: ${{ !cancelled() && !inputs.scripts }}
+        run: node tools/perf/serversoak.ts --minutes 12 --scale 10 --idle 3 --budget
+      - if: ${{ !cancelled() && !inputs.scripts }}
+        run: node tools/perf/soak.ts --minutes 10 --scale 3 --idle 1 --phases still,hidden --budget

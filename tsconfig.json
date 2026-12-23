@@ -1,0 +1,9 @@
+{
+  "files": [],
+  "compilerOptions": { "paths": { "@/*": ["./web/src/*"], "@union": ["./web/src/api.ts"], "@plugins/*": ["./plugins/core/*"] } },
+  "references": [
+    { "path": "./tsconfig.app.json" },
+    { "path": "./tsconfig.node.json" },
+    { "path": "./tsconfig.server.json" }
+  ]
+}

@@ -1,0 +1,18 @@
+{
+  "disabled": [],
+  "enabled": [
+    "recorder",
+    "books",
+    "calendar",
+    "health",
+    "learning",
+    "lessons",
+    "logs",
+    "notes",
+    "people",
+    "people-map",
+    "projects",
+    "today",
+    "web-viewer"
+  ]
+}

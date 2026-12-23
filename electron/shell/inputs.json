@@ -1,0 +1,18 @@
+{
+  "files": [
+    "electron/shell",
+    "electron/source.cjs",
+    "electron/dev.cjs"
+  ],
+  "package": [
+    "main",
+    "build.appId",
+    "build.productName",
+    "build.electronLanguages",
+    "build.protocols",
+    "build.linux.executableName",
+    "build.linux.desktop",
+    "build.linux.fileAssociations"
+  ],
+  "electron": "package-lock.json"
+}
