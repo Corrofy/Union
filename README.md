@@ -36,13 +36,21 @@ The installer downloads the release archive, verifies its SHA-256 sum, installs
 `~/.local/share`.
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Corrofy/Union/main/install.sh | sh
+curl -fsSL https://cdn.jsdelivr.net/gh/Corrofy/Union@main/install.sh | sh
 ```
 
 Or download, review, then run:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Corrofy/Union/main/install.sh -o install.sh
+curl -fsSL https://cdn.jsdelivr.net/gh/Corrofy/Union@main/install.sh -o install.sh
+less install.sh
+sh install.sh
+```
+
+If jsDelivr is unavailable, use the copy attached to the latest release:
+
+```bash
+curl -fsSL https://github.com/Corrofy/Union/releases/latest/download/install.sh -o install.sh
 less install.sh
 sh install.sh
 ```

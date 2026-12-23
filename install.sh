@@ -26,7 +26,7 @@ Environment variables:
   UNION_BIN          Path to a local binary to install (skips download)
 
 Example:
-  curl -fsSL https://raw.githubusercontent.com/Corrofy/Union/main/install.sh | sh
+  curl -fsSL https://cdn.jsdelivr.net/gh/Corrofy/Union@main/install.sh | sh
   UNION_VERSION=v0.15.0 sh install.sh
 USAGE
 }

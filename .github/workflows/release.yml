@@ -67,7 +67,36 @@ jobs:
         with:
           name: release
           save: "true"
-      - run: npm run release
+      - name: Build web
+        run: |
+          set -o pipefail
+          UNION_CLEAN_BUILD=1 npm run build 2>&1 | tee "$RUNNER_TEMP/log-build.txt"
+      - name: Smoke test
+        run: |
+          set -o pipefail
+          npm run smoke 2>&1 | tee "$RUNNER_TEMP/log-smoke.txt"
+      - name: Stamp release
+        run: |
+          set -o pipefail
+          { UNION_RELEASE=1 node electron/stamp.ts && node tools/build_helpers.ts; } 2>&1 | tee "$RUNNER_TEMP/log-stamp.txt"
+      - name: Package Electron app
+        run: |
+          set -o pipefail
+          npx electron-builder --dir -c electron/source.cjs 2>&1 | tee "$RUNNER_TEMP/log-electron-builder.txt"
+      - name: Build single-file app
+        run: |
+          set -o pipefail
+          bash tools/build_single.sh 2>&1 | tee "$RUNNER_TEMP/log-single.txt"
+      - name: Report failure
+        if: failure()
+        run: |
+          for f in "$RUNNER_TEMP"/log-*.txt; do
+            [ -f "$f" ] || continue
+            echo "=== $f ==="
+            tail -n 40 "$f"
+            msg=$(tail -n 15 "$f" | tr '\n' ' ' | cut -c1-1000)
+            echo "::error title=$(basename "$f")::$msg"
+          done
 
       - name: Package
         shell: bash
@@ -88,6 +117,7 @@ jobs:
           cd dist
           tar czf "$name.tar.gz" "$name"
           rm -rf "$name"
+          cp ../install.sh install.sh
           ls -l
 
       - uses: actions/upload-artifact@v7
