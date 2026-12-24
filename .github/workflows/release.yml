@@ -1,6 +1,6 @@
 # Release builds, triggered by pushing a `v*` tag to GitHub.
 #
-#   git tag -a v0.15.0 -m "Union 0.15.0" && git push origin v0.15.0
+#   git tag -a v0.15.2 -m "Union 0.15.2" && git push origin v0.15.2
 #
 # Each Linux runner builds the `union` single-file app for its own architecture and uploads one
 # archive; the final job collects them, writes SHA256SUMS, attests provenance, and publishes the
@@ -141,23 +141,18 @@ jobs:
           path: dist
           merge-multiple: true
 
-      # A versionless copy of each archive. GitHub resolves
-      # /releases/latest/download/<name> by exact file name, so an address that
-      # survives the next tag needs a name with no version in it. The versioned
-      # names stay beside them, because a file sitting in a downloads folder
-      # should still say which release it came from.
+      # One archive per architecture, with no version in the name. The release
+      # page stays short, and /releases/latest/download/<name> always resolves.
       - name: Stable download names
         run: |
           set -euo pipefail
           cd dist
           tag="$GITHUB_REF_NAME"
-          cp "union-$tag-x86_64-linux.tar.gz"  union-linux-x86_64.tar.gz
-          cp "union-$tag-aarch64-linux.tar.gz" union-linux-aarch64.tar.gz
+          mv "union-$tag-x86_64-linux.tar.gz"  union-linux-x86_64.tar.gz
+          mv "union-$tag-aarch64-linux.tar.gz" union-linux-aarch64.tar.gz
           ls -l
 
-      # Name the inputs explicitly so SHA256SUMS can never list itself. Both
-      # names of each archive are listed, so `sha256sum -c --ignore-missing`
-      # checks out whichever of the two the reader downloaded.
+      # Name the inputs explicitly so SHA256SUMS can never list itself.
       - name: Checksums
         run: |
           set -euo pipefail
@@ -172,11 +167,8 @@ jobs:
       - name: Attest build provenance
         uses: actions/attest-build-provenance@v4
         with:
-          # The versioned archives alone: the stable-named copies above are
-          # byte-identical, and an attestation is looked up by digest, so
-          # `gh attestation verify` accepts either name against this one subject.
           subject-path: |
-            dist/union-${{ github.ref_name }}-*.tar.gz
+            dist/union-linux-*.tar.gz
 
       # A detached GPG signature over SHA256SUMS when the maintainer's key is
       # in the repository secrets (GPG_SIGNING_KEY: the armored private key,
@@ -206,39 +198,30 @@ jobs:
       - name: Release notes
         run: |
           set -euo pipefail
-          tag="$GITHUB_REF_NAME"
-          prev=$(git describe --tags --abbrev=0 "$tag^" 2>/dev/null || true)
           {
-            if [ -n "$prev" ]; then
-              echo "## Changes since $prev"
-              echo
-              git log --no-merges --reverse --pretty='- %s' "$prev..$tag"
-            else
-              echo "First tagged release."
-            fi
+            echo "## Union ${GITHUB_REF_NAME#v}"
             echo
-            echo "## Binaries"
+            echo "Bloatless Linux edition: small, fast, local notes only. One portable"
+            echo "binary in \`~/.local/bin/union\`, plus a desktop entry and icons."
             echo
-            echo "Builds of the \`union\` Linux app. Each archive holds the single-file \`union\`"
-            echo "binary, \`union.desktop\`, the hicolor icons, and \`install.sh\` to add Union"
-            echo "to the desktop menu and icon theme."
+            echo "## Install"
             echo
-            echo "Each archive is here twice: once named for this tag, and once under a"
-            echo "name with no version in it, which is the address that always points at"
-            echo "the newest release:"
+            echo '```sh'
+            echo "curl -fsSL https://cdn.jsdelivr.net/gh/${GITHUB_REPOSITORY}@main/install.sh | sh"
+            echo '```'
             echo
-            echo "- <https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/union-linux-x86_64.tar.gz>"
-            echo "- <https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/union-linux-aarch64.tar.gz>"
+            echo "The script asks: 1) bloatless, 2) full."
+            echo "Windows (PowerShell):"
             echo
-            echo "Verify with \`sha256sum -c SHA256SUMS\` and"
-            echo "\`gh attestation verify <archive> --repo ${GITHUB_REPOSITORY}\`."
+            echo '```powershell'
+            echo "irm https://cdn.jsdelivr.net/gh/${GITHUB_REPOSITORY}@main/install.ps1 | iex"
+            echo '```'
+            echo
+            echo "Direct files: \`union-linux-x86_64.tar.gz\` and \`union-linux-aarch64.tar.gz\`."
+            echo "Verify with \`sha256sum -c SHA256SUMS\`."
             if [ "${{ steps.sign.outputs.signed }}" = "true" ]; then
-              echo "\`SHA256SUMS.asc\` is a detached GPG signature by key"
-              echo "\`${{ steps.sign.outputs.fingerprint }}\`: \`gpg --verify SHA256SUMS.asc SHA256SUMS\`."
-            else
-              echo "This release's checksums are not GPG-signed."
+              echo "\`SHA256SUMS.asc\` signs the checksums."
             fi
-            echo "Unpack it and run \`./install.sh\`, or run \`./union /path/to/vault\`."
           } > notes.md
           cat notes.md
 
@@ -257,3 +240,16 @@ jobs:
             --notes-file notes.md \
             $pre \
             dist/*
+
+      - name: Remove older bloatless releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release list --limit 100 --json tagName,isPrerelease \
+            --jq '.[] | select(.isPrerelease == false) | .tagName' |
+          while read -r old; do
+            [ -n "$old" ] || continue
+            [ "$old" = "$GITHUB_REF_NAME" ] && continue
+            case "$old" in v*) gh release delete "$old" --yes --cleanup-tag ;; esac
+          done

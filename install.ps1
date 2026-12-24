@@ -1,56 +1,14 @@
-# Install Union on Windows (PowerShell 5 or later).
-#
-# Union has two editions:
-#   bloatless  small, fast, Linux only
-#   full       the complete app with every feature, for Linux, macOS and Windows
-#
-# On Windows only the full edition is available.
+# Install the full Union app on Windows (PowerShell 5 or later).
 #
 # Usage:
 #   powershell -ExecutionPolicy Bypass -File install.ps1
-#   powershell -ExecutionPolicy Bypass -File install.ps1 -Edition full
 #   irm https://cdn.jsdelivr.net/gh/Corrofy/Union@main/install.ps1 | iex
 param(
-  [string]$Edition = "",
   [string]$Repo = "Corrofy/Union",
-  [string]$FullVersion = "full-v0.16.0"
+  [string]$FullVersion = "full-v0.16.1"
 )
 
 $ErrorActionPreference = "Stop"
-
-function Ask-Edition {
-  Write-Host ""
-  Write-Host "Which Union edition do you want?"
-  Write-Host "  1) Bloatless - small and fast, local notes only (Linux only)"
-  Write-Host "  2) Full      - the complete app with every feature (Linux, macOS, Windows)"
-  $answer = Read-Host "Choice [1/2] (default 2)"
-  switch ($answer) {
-    "" { return "full" }
-    "2" { return "full" }
-    "full" { return "full" }
-    "bloated" { return "full" }
-    "1" { return "bloatless" }
-    "bloatless" { return "bloatless" }
-    "lite" { return "bloatless" }
-    default {
-      Write-Host "I did not understand '$answer'; using full."
-      return "full"
-    }
-  }
-}
-
-if (-not $Edition) { $Edition = Ask-Edition }
-$Edition = $Edition.ToLowerInvariant()
-if ($Edition -eq "bloated") { $Edition = "full" }
-if ($Edition -eq "lite") { $Edition = "bloatless" }
-if ($Edition -notin @("bloatless", "full")) {
-  Write-Error "Unknown edition: $Edition (use bloatless or full)."
-  exit 2
-}
-if ($Edition -eq "bloatless") {
-  Write-Host "The bloatless edition is Linux only. Installing the full edition on this Windows machine."
-  $Edition = "full"
-}
 
 $arch = switch ([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture) {
   "X64" { "x64" }
