@@ -38,7 +38,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: [macos-15-intel, macos-15, macos-26]
+        runner: [macos-15-intel, macos-15, macos-14, macos-26]
     # One of the runner pools may have a free machine; keep trying the others.
     continue-on-error: true
     runs-on: ${{ matrix.runner }}
