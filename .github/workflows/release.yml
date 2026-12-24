@@ -3,15 +3,17 @@
 #
 #   git tag -a full-v0.16.0 -m "Union Full 0.16.0" && git push origin full-v0.16.0
 #
-# The Linux, macOS and Windows jobs build unsigned desktop packages. The final
-# job collects them under stable names, writes SHA256SUMS-full, and publishes a
-# prerelease so the bloatless release stays the repository's "latest" release.
+# Linux and Windows publish right away. macOS is built by release-mac.yml
+# (tag `full-v0.16.0-mac`) and its files are added to the same release, because
+# GitHub's hosted macOS runners often queue and cancel when capacity is short.
 
 name: Release Full
 
 on:
   push:
-    tags: ["full-v*"]
+    tags:
+      - "full-v*"
+      - "!full-v*-mac"
 
 permissions:
   contents: write
@@ -100,58 +102,6 @@ jobs:
           path: dist/*
           if-no-files-found: error
 
-  mac:
-    name: macOS
-    needs: version
-    # Intel pool: GitHub's arm64 macOS runners are often short of capacity since Nov 2026.
-    runs-on: macos-15-intel
-    timeout-minutes: 180
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 26
-          cache: npm
-      - run: npm ci
-      - run: npx playwright-core install chromium
-      - name: Build and package
-        run: |
-          set -o pipefail
-          UNION_UNSIGNED=1 npm run release 2>&1 | tee "$RUNNER_TEMP/log-mac.txt"
-      - name: Report failure
-        if: failure()
-        run: |
-          for f in "$RUNNER_TEMP"/log-*.txt; do
-            [ -f "$f" ] || continue
-            echo "=== $f ==="
-            tail -n 40 "$f"
-            msg=$(tail -n 15 "$f" | tr '\n' ' ' | cut -c1-1000)
-            echo "::error title=$(basename "$f")::$msg"
-          done
-      - name: Collect assets
-        run: |
-          set -euo pipefail
-          mkdir -p dist
-          ls -l dist-app
-          for f in dist-app/*.dmg; do
-            case "$f" in
-              *arm64*) cp "$f" dist/union-full-mac-arm64.dmg ;;
-              *x64*) cp "$f" dist/union-full-mac-x64.dmg ;;
-            esac
-          done
-          for f in dist-app/*.zip; do
-            case "$f" in
-              *arm64*) cp "$f" dist/union-full-mac-arm64.zip ;;
-              *) cp "$f" dist/union-full-mac-x64.zip ;;
-            esac
-          done
-          ls -l dist
-      - uses: actions/upload-artifact@v7
-        with:
-          name: mac
-          path: dist/*
-          if-no-files-found: error
-
   windows:
     name: Windows ${{ matrix.arch }}
     needs: version
@@ -207,7 +157,7 @@ jobs:
 
   publish:
     name: Publish release
-    needs: [linux, mac, windows]
+    needs: [linux, windows]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -259,8 +209,8 @@ jobs:
             echo
             echo "- Linux x86_64: \`union-full-linux-x86_64.tar.gz\`, \`.AppImage\`, \`.deb\`"
             echo "- Linux arm64: \`union-full-linux-aarch64.tar.gz\`, \`.AppImage\`, \`.deb\`"
-            echo "- macOS Intel: \`union-full-mac-x64.zip\`, \`.dmg\`"
-            echo "- macOS Apple Silicon: \`union-full-mac-arm64.zip\`, \`.dmg\`"
+            echo "- macOS Intel: \`union-full-mac-x64.zip\`, \`.dmg\` (added when a macOS runner finishes)"
+            echo "- macOS Apple Silicon: \`union-full-mac-arm64.zip\`, \`.dmg\` (added when a macOS runner finishes)"
             echo "- Windows x64: \`union-full-win-x64.exe\`"
             echo "- Windows arm64: \`union-full-win-arm64.exe\`"
             echo
@@ -278,8 +228,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          gh release create "$GITHUB_REF_NAME" \
-            --title "Union Full ${GITHUB_REF_NAME#full-v}" \
-            --notes-file notes.md \
-            --prerelease \
-            dist/*
+          tag="$GITHUB_REF_NAME"
+          title="Union Full ${tag#full-v}"
+          if gh release view "$tag" > /dev/null 2>&1; then
+            gh release upload "$tag" dist/* --clobber
+            gh release edit "$tag" --title "$title" --notes-file notes.md --prerelease
+          else
+            gh release create "$tag" --title "$title" --notes-file notes.md --prerelease dist/*
+          fi

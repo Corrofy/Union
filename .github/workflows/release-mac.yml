@@ -1,0 +1,125 @@
+# Builds the macOS files for a Union Full release and uploads them to the
+# release made by release.yml. Triggered by a tag with a `-mac` suffix, for
+# example `full-v0.16.0-mac`. Push the tag again to retry when GitHub cancels
+# a queued macOS job because no runner was free.
+
+name: Release Full macOS
+
+on:
+  push:
+    tags: ["full-v*-mac"]
+
+permissions:
+  contents: write
+
+jobs:
+  version:
+    name: Tag matches package.json
+    runs-on: ubuntu-latest
+    outputs:
+      base: ${{ steps.tag.outputs.base }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: tag
+        run: |
+          base="${GITHUB_REF_NAME%-mac}"
+          echo "base=$base" >> "$GITHUB_OUTPUT"
+          tag="${base#full-v}"
+          manifest=$(node -p 'require("./package.json").version')
+          echo "tag=$tag manifest=$manifest"
+          if [ "$tag" != "$manifest" ]; then
+            echo "::error::tag $base does not match package.json version $manifest"
+            exit 1
+          fi
+
+  mac:
+    name: macOS (${{ matrix.runner }})
+    needs: version
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15-intel, macos-15, macos-26]
+    # One of the runner pools may have a free machine; keep trying the others.
+    continue-on-error: true
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+      - run: npm ci
+      - run: npx playwright-core install chromium
+      - name: Build and package
+        run: |
+          set -o pipefail
+          UNION_UNSIGNED=1 npm run release 2>&1 | tee "$RUNNER_TEMP/log-mac.txt"
+      - name: Report failure
+        if: failure()
+        run: |
+          for f in "$RUNNER_TEMP"/log-*.txt; do
+            [ -f "$f" ] || continue
+            echo "=== $f ==="
+            tail -n 40 "$f"
+            msg=$(tail -n 15 "$f" | tr '\n' ' ' | cut -c1-1000)
+            echo "::error title=$(basename "$f")::$msg"
+          done
+      - name: Collect assets
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          ls -l dist-app
+          for f in dist-app/*.dmg; do
+            case "$f" in
+              *arm64*) cp "$f" dist/union-full-mac-arm64.dmg ;;
+              *x64*) cp "$f" dist/union-full-mac-x64.dmg ;;
+            esac
+          done
+          for f in dist-app/*.zip; do
+            case "$f" in
+              *arm64*) cp "$f" dist/union-full-mac-arm64.zip ;;
+              *) cp "$f" dist/union-full-mac-x64.zip ;;
+            esac
+          done
+          ls -l dist
+      - uses: actions/upload-artifact@v7
+        with:
+          name: mac-${{ matrix.runner }}
+          path: dist/*
+          if-no-files-found: error
+
+  publish:
+    name: Add macOS files to the release
+    needs: [version, mac]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        continue-on-error: true
+        with:
+          pattern: mac-*
+          path: macout
+          merge-multiple: true
+
+      - name: Upload macOS files
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE: ${{ needs.version.outputs.base }}
+        run: |
+          set -euo pipefail
+          ls -l macout || true
+          if [ ! -f macout/union-full-mac-arm64.zip ] && [ ! -f macout/union-full-mac-x64.zip ]; then
+            echo "::error::no macOS build succeeded (GitHub gave no macOS runner); push the -mac tag again"
+            exit 1
+          fi
+          mkdir -p dist
+          cp macout/union-full-mac-* dist/ 2>/dev/null || true
+          # Merge the macOS checksums into the release's SHA256SUMS-full.
+          gh release download "$BASE" -p SHA256SUMS-full -O old-sums || true
+          (cat old-sums 2>/dev/null || true; cd dist && sha256sum union-full-mac-*) \
+            | awk 'NF == 2 { line[$2] = $0 } END { for (k in line) print line[k] }' | sort -k2 > SHA256SUMS-full
+          cp SHA256SUMS-full dist/SHA256SUMS-full
+          ls -l dist
+          gh release upload "$BASE" dist/* --clobber
