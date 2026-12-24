@@ -10,6 +10,30 @@ Union is a local-first Markdown vault app for Linux. It opens a plain folder of
 Markdown files and gives you wikilinks, backlinks, graph views, outlines, themes,
 and plugins. Nothing is uploaded and no account is needed.
 
+## Two editions
+
+Union comes in two editions. The installer asks which one you want.
+
+| Edition | What it is | Platforms |
+| --- | --- | --- |
+| **Bloatless** | This app: small, fast, local notes only. No AI, browser, cloud or updater. | Linux |
+| **Full** | The complete original app with every feature: agents, browser, terminals, all layouts. | Linux, macOS, Windows |
+
+```bash
+# The installer asks: 1) bloatless 2) full
+curl -fsSL https://cdn.jsdelivr.net/gh/Corrofy/Union@main/install.sh | sh
+
+# Or pick one directly
+curl -fsSL https://cdn.jsdelivr.net/gh/Corrofy/Union@main/install.sh | UNION_EDITION=bloatless sh
+curl -fsSL https://cdn.jsdelivr.net/gh/Corrofy/Union@main/install.sh | UNION_EDITION=full sh
+```
+
+On Windows, use PowerShell:
+
+```powershell
+irm https://cdn.jsdelivr.net/gh/Corrofy/Union@main/install.ps1 | iex
+```
+
 ## Highlights
 
 - **Plain files on disk**: notes are Markdown files in a folder you choose.
@@ -31,13 +55,19 @@ and plugins. Nothing is uploaded and no account is needed.
 
 ### Option 1: Installer script (recommended)
 
-The installer downloads the release archive, verifies its SHA-256 sum, installs
-`union` to `~/.local/bin`, and adds the desktop entry and hicolor icons under
-`~/.local/share`.
+The installer asks whether you want the bloatless or the full edition. For the
+bloatless edition it downloads the release archive, verifies its SHA-256 sum,
+installs `union` to `~/.local/bin`, and adds the desktop entry and hicolor icons
+under `~/.local/share`.
 
 ```bash
 curl -fsSL https://cdn.jsdelivr.net/gh/Corrofy/Union@main/install.sh | sh
+
+# Install without the question:
+curl -fsSL https://cdn.jsdelivr.net/gh/Corrofy/Union@main/install.sh | UNION_EDITION=bloatless sh
+curl -fsSL https://cdn.jsdelivr.net/gh/Corrofy/Union@main/install.sh | UNION_EDITION=full sh
 ```
+
 
 Or download, review, then run:
 
@@ -62,9 +92,11 @@ Environment variables:
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
+| `UNION_EDITION` | asks | `bloatless` or `full` |
 | `UNION_REPO` | `Corrofy/Union` | GitHub repository used for release downloads |
-| `UNION_VERSION` | `latest` | Release tag, e.g. `v0.15.0`, or `latest` |
-| `UNION_INSTALL_DIR` | `~/.local/bin` | Where the `union` binary is installed |
+| `UNION_VERSION` | `latest` | Bloatless release tag, e.g. `v0.15.0`, or `latest` |
+| `UNION_FULL_VERSION` | `full-v0.16.0` | Full release tag |
+| `UNION_INSTALL_DIR` | `~/.local/bin` | Where the `union` command is installed |
 | `UNION_BIN` | unset | Path to a local binary to install (skips download) |
 
 ### Option 2: Run from a checkout
@@ -199,6 +231,10 @@ under a name with no version in it, which always points to the newest release:
 
 Unpack an archive and run `./install.sh`, or run `./union /path/to/vault`.
 There is no AppImage or deb package.
+
+The full edition is published as prereleases under `full-v*` tags with
+`union-full-*` assets for Linux, macOS and Windows. The installer in every
+release can install either edition.
 
 Verify a download:
 
