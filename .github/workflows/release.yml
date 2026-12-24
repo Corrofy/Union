@@ -103,7 +103,8 @@ jobs:
   mac:
     name: macOS
     needs: version
-    runs-on: macos-15
+    # Intel pool: GitHub's arm64 macOS runners are often short of capacity since Nov 2026.
+    runs-on: macos-15-intel
     timeout-minutes: 180
     steps:
       - uses: actions/checkout@v7
