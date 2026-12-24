@@ -19,8 +19,6 @@ sha256sums_x86_64=('c7a8cae7d350514353922a32c9f2c9dd67e672eafcaf4a34a88717b1049e
 sha256sums_aarch64=('4b06077d47e27ec25522bfe7bda458bc7c84a564f0ecaae48a17635bca1dcc99')
 
 package() {
-  rm -rf "$srcdir"/union-full-linux-*
-  bsdtar -xf "$srcdir"/union-full-linux-*.tar.gz -C "$srcdir"
   local dir
   dir=$(find "$srcdir" -maxdepth 1 -mindepth 1 -type d -name 'union-full-linux-*' | head -n 1)
   install -Dm755 "$dir/union" "$pkgdir/usr/bin/union"
