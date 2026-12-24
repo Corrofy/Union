@@ -137,8 +137,13 @@ const ok = (name, v) => { out[name] = v }
   ok("svgLoaded", await page.evaluate(() => document.querySelector("[data-image-view] img")?.naturalWidth ?? 0))
 
   await open("statement.pdf")
-  ok("pdfFrame", await page.locator("article iframe[src*='api/raw']").count())
-  ok("pdfFrameHeight", await page.evaluate(() => document.querySelector("article iframe")?.getBoundingClientRect().height ?? 0))
+  ok("pdfPages", await page.locator("article [data-pdf-view] canvas[data-pdf-page]").count() > 0)
+  ok("pdfFitsWidth", (await page.locator("[data-pdf-view]").getAttribute("data-zoom")) === "fit")
+  ok("pdfNoFrame", await page.locator("article iframe").count() === 0)
+  await page.locator("[data-pdf-view]").press("Control+Equal")
+  ok("pdfZoomIn", (await page.locator("[data-pdf-view]").getAttribute("data-zoom")) !== "fit")
+  await page.locator("[data-pdf-view]").press("Control+0")
+  ok("pdfZoomReset", (await page.locator("[data-pdf-view]").getAttribute("data-zoom")) === "fit")
   ok("pdfStatus", await status())
   await shot("pdf")
 
@@ -166,7 +171,8 @@ const ok = (name, v) => { out[name] = v }
   await shot("card")
 
   await open("Embeds.md")
-  ok("pdfEmbed", await page.locator(".cm-editor iframe[src*='statement.pdf']").count())
+  ok("pdfEmbed", await page.locator(".cm-editor [data-media-embed*='statement.pdf']").count())
+  ok("pdfEmbedNoFrame", await page.locator(".cm-editor iframe[src*='statement.pdf']").count() === 0)
   ok("audioEmbed", await page.locator(".cm-editor audio").count())
   await shot("embeds")
 

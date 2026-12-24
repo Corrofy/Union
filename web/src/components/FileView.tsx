@@ -339,7 +339,8 @@ function MediaFile({ store, path, pane, kind, note }: { store: Store; path: stri
     if (e.defaultPrevented || closestOf(e.target, "input, textarea, [contenteditable]")) return
     menuFor(() => mediaItems(path, isOutside(path)))(e)
   }
-  const bar = pane && isDesktop() && <PathBar path={path} settle={settle} locked={isReadOnly(path) || isProtected(path) || isOutside(path)} head={head} className={kind === "image" ? "mb-0" : undefined} />
+  const bare = pane && kind === "pdf"
+  const bar = pane && isDesktop() && !bare && <PathBar path={path} settle={settle} locked={isReadOnly(path) || isProtected(path) || isOutside(path)} head={head} className={kind === "image" ? "mb-0" : undefined} />
   if (kind === "image" && pane) {
     return (
       <PaneFile path={path} kind={kind} bar={bar} toggle={null} notices={inTrash(path) && <InTrash path={path} />} onContextMenu={onMenu}>
@@ -348,16 +349,16 @@ function MediaFile({ store, path, pane, kind, note }: { store: Store; path: stri
     )
   }
   return (
-    <article className={cn("file-view", pane && "mx-auto max-w-[1040px] pb-24")} data-path={path} data-kind={kind} onContextMenu={onMenu}>
+    <article className={cn("file-view", pane && !bare && "mx-auto max-w-[1040px] pb-24", bare && "max-w-none")} data-path={path} data-kind={kind} onContextMenu={onMenu}>
       {bar}
-      {(!pane || !isDesktop()) && (
+      {(!pane || !isDesktop()) && !bare && (
         <>
           <TitleLine icon={Folder} text={folderLine(path)} head={head} pane={pane} />
           <Title path={path} editable={false} sheet focus={false} settle={settle} />
         </>
       )}
-      {inTrash(path) && <InTrash path={path} />}
-      <div className={cn(!pane && "mt-4")}>
+      {inTrash(path) && !bare && <InTrash path={path} />}
+      <div className={cn(!pane && "mt-4", bare && "mt-0")}>
         {kind === "image" ? <ImageView path={path} info={info} v={v} page={false} onSize={(w, h) => setExtra(`${w} × ${h}`)} />
           : kind === "pdf" ? <PdfView path={path} info={info} v={v} page={pane} />
           : kind === "audio" || kind === "video" ? <PlayerView path={path} info={info} v={v} video={kind === "video"} onDuration={duration} />

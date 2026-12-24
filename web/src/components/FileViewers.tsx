@@ -1,12 +1,10 @@
-import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject, type SyntheticEvent } from "react"
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type SyntheticEvent } from "react"
 import { ArrowUpRight, Download, SquareArrowOutUpRight, type LucideIcon } from "lucide-react"
 import { dateText } from "@/core/data"
 import { get } from "@/core/http"
 import { localCopy } from "@/core/justsaved"
 import { formatSize, isVector, kindIcon, kindName, type FileKind } from "@/core/filekinds"
 import { gone, openFile } from "@/core/files"
-import { desktop } from "@/core/desktop"
-import { useZoomTarget } from "@/core/zoom"
 import { isDesktop } from "@/core/platform"
 import { saveFile, savesBySharing } from "@/core/savefile"
 import { useVaultChange } from "@/core/live"
@@ -15,10 +13,14 @@ import { playerFor } from "@/core/plugins"
 import { useStateFor } from "@/core/statefor"
 import { usePrefs } from "@/core/prefs"
 import { canOpenHere, openOnComputer } from "@/components/FileActions"
-import { plural } from "@/lib/utils"
+import { cn, plural } from "@/lib/utils"
 import { Button, buttonClass } from "@/components/Button"
 import { ZoomImage } from "@/components/ZoomView"
 import type { Size } from "@/core/panzoom"
+import workerSrc from "pdfjs-dist/build/pdf.worker.min.mjs?url"
+
+type PdfLib = typeof import("pdfjs-dist/build/pdf.mjs")
+type PdfDoc = Awaited<ReturnType<PdfLib["getDocument"]>["promise"]>
 
 export type FileInfo = { path: string; kind: FileKind; size: number; mtime: number; ctime: number; pages?: number | null }
 
@@ -104,28 +106,99 @@ export function ImageView({ path, info, v, page, focus, onSize }: { path: string
   )
 }
 
-function usePdfZoom(box: RefObject<HTMLElement | null>, keyboardIn: boolean) {
-  const zoom = desktop?.pdfZoom
-  useZoomTarget(box, zoom ? async (step) => {
-    const z = await zoom(box.current?.querySelector("iframe")?.src ?? "", step)
-    return z === null ? null : { text: `Page ${Math.round(z * 100)}%`, actual: Math.abs(z - 1) < 0.001 }
-  } : null, { keyboardIn })
+function usePdfDocument(path: string, v: number) {
+  const [lib, setLib] = useState<PdfLib | null>(null)
+  const [doc, setDoc] = useState<PdfDoc | null>(null)
+  const [failed, setFailed] = useState(false)
+  useEffect(() => {
+    let alive = true
+    void import("pdfjs-dist/build/pdf.mjs").then((m) => { if (alive) setLib(m) })
+    return () => { alive = false }
+  }, [])
+  useEffect(() => {
+    if (!lib) return
+    lib.GlobalWorkerOptions.workerSrc = workerSrc
+    let alive = true
+    const task = lib.getDocument({ url: rawUrl(path, { v }) })
+    void task.promise.then((d) => { if (alive) setDoc(d) }, () => { if (alive) setFailed(true) })
+    return () => { alive = false; void task.destroy() }
+  }, [lib, path, v])
+  return { doc, failed }
 }
 
-// Mobile browsers draw only a picture of a PDF's first page in a frame.
+function PdfPage({ doc, n, width, zoom }: { doc: PdfDoc; n: number; width: number; zoom: number }) {
+  const canvas = useRef<HTMLCanvasElement>(null)
+  useEffect(() => {
+    let alive = true, task: { cancel(): void; promise: Promise<void> } | null = null
+    void doc.getPage(n).then((p) => {
+      if (!alive || !canvas.current) return
+      const dpr = Math.min(2, devicePixelRatio || 1)
+      const viewport = p.getViewport({ scale: (width / p.getViewport({ scale: 1 }).width) * zoom * dpr })
+      canvas.current.width = Math.floor(viewport.width)
+      canvas.current.height = Math.floor(viewport.height)
+      canvas.current.style.width = `${Math.floor(viewport.width / dpr)}px`
+      canvas.current.style.height = `${Math.floor(viewport.height / dpr)}px`
+      task = p.render({ canvas: canvas.current, viewport })
+      void task.promise.then(() => p.cleanup(), () => {})
+    })
+    return () => { alive = false; task?.cancel() }
+  }, [doc, n, width, zoom])
+  return <canvas ref={canvas} data-pdf-page={n} className="mx-auto block bg-white shadow-sm" />
+}
+
+/** Only the pages: a continuous column, fit to the width, with Ctrl+wheel and Ctrl+plus/minus to zoom, Ctrl+0 to reset. */
 export function PdfView({ path, info, v, page }: { path: string; info: FileInfo | null; v: number; page: boolean }) {
-  const [ref, h] = useFill(page)
-  usePdfZoom(ref, !page)
-  if (!isDesktop()) {
-    return (
-      <FileCard path={path} info={info}>
-        <a href={rawUrl(path, { v })} target="_blank" rel="noopener" className={primary}><ArrowUpRight className="size-4" strokeWidth={2} />Open</a>
-      </FileCard>
-    )
+  const { doc, failed } = usePdfDocument(path, v)
+  const [zoom, setZoom] = useState<number | null>(null)
+  const [width, setWidth] = useState(0)
+  const box = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const el = box.current
+    if (!el) return
+    const fit = () => setWidth(Math.max(200, el.clientWidth - 32))
+    fit()
+    const observer = new ResizeObserver(fit)
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [])
+  useEffect(() => { box.current?.focus({ preventScroll: true }) }, [])
+  const step = useCallback((up: boolean) => setZoom((z) => Math.min(8, Math.max(0.25, (z ?? 1) * (up ? 1.15 : 1 / 1.15)))), [])
+  const wheelDelta = useRef(0), wheelFrame = useRef(0)
+  useEffect(() => () => { if (wheelFrame.current) cancelAnimationFrame(wheelFrame.current) }, [])
+  useEffect(() => {
+    const el = box.current
+    if (!el) return
+    const wheel = (e: WheelEvent) => {
+      if (!e.ctrlKey) return
+      e.preventDefault()
+      const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? el.clientHeight : 1
+      wheelDelta.current += e.deltaY * unit
+      if (wheelFrame.current) return
+      wheelFrame.current = requestAnimationFrame(() => {
+        wheelFrame.current = 0
+        const delta = wheelDelta.current
+        wheelDelta.current = 0
+        if (!delta) return
+        const factor = Math.exp(-Math.max(-400, Math.min(400, delta)) / 500)
+        setZoom((z) => Math.min(8, Math.max(0.25, (z ?? 1) * factor)))
+      })
+    }
+    el.addEventListener("wheel", wheel, { passive: false })
+    return () => el.removeEventListener("wheel", wheel)
+  }, [])
+  const keys = (e: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (!e.ctrlKey && !e.metaKey) return
+    if (e.key === "0") { e.preventDefault(); setZoom(null) }
+    else if (e.key === "+" || e.key === "=") { e.preventDefault(); step(true) }
+    else if (e.key === "-" || e.key === "_") { e.preventDefault(); step(false) }
   }
+  if (failed) return <FileCard path={path} info={info} note="This PDF can't be shown here." />
   return (
-    <div ref={ref} style={{ height: h ?? 600 }}>
-      <iframe src={rawUrl(path, { v })} title={path.split("/").pop()} className="size-full rounded-[10px] border-[0.5px] border-border bg-card" />
+    <div ref={box} tabIndex={0} data-pdf-view data-zoom={zoom ?? "fit"} onKeyDown={keys}
+      className={cn("flex flex-col items-center gap-4 bg-foreground/[0.04] px-4 py-5 outline-none", page && "min-h-full")}>
+      {doc && width > 0 && Array.from({ length: doc.numPages }, (_, i) => (
+        <PdfPage key={`${path}:${v}:${i}`} doc={doc} n={i + 1} width={width} zoom={zoom ?? 1} />
+      ))}
     </div>
   )
 }
@@ -174,7 +247,12 @@ export function MediaEmbed({ path, height, fill }: { path: string; height?: numb
   const pdf = /\.pdf$/i.test(path), video = !sound && /\.(mp4|m4v|mov|webm|ogv)$/i.test(path)
   const Icon = kindIcon(path)
   const Player = playerFor(usePrefs().disabled)
-  if (Player && !pdf) {
+  if (pdf) return (
+    <div className={cn("glass overflow-hidden rounded-[12px]", fill && "flex size-full items-center")} data-hold-menu data-media-embed={path}>
+      <EmbedHead path={path} icon={Icon} name={path.split("/").pop()!} />
+    </div>
+  )
+  if (Player) {
     const player = <Player path={path} video={video} place={fill ? "fill" : "embed"} height={height} />
     return fill ? <div className="flex size-full items-center justify-center overflow-hidden" data-media-embed={path}>{player}</div>
       : <div className="glass overflow-hidden rounded-[12px]" data-hold-menu data-media-embed={path}><EmbedHead path={path} icon={Icon} name={path.split("/").pop()!} />{player}</div>
@@ -182,11 +260,7 @@ export function MediaEmbed({ path, height, fill }: { path: string; height?: numb
   if (fill) {
     return (
       <div className="flex size-full items-center justify-center overflow-hidden" data-media-embed={path}>
-        {pdf ? (
-          isDesktop()
-            ? <iframe src={rawUrl(path)} title={path.split("/").pop()} className="block size-full bg-card" />
-            : <a href={rawUrl(path)} target="_blank" rel="noopener" className={primary}><ArrowUpRight className="size-4" strokeWidth={2} />Open</a>
-        ) : video ? (
+        {video ? (
           <video src={rawUrl(path)} controls playsInline preload="metadata" onLoadedMetadata={check} className="block size-full object-contain" />
         ) : (
           <div className="w-full px-3"><audio src={rawUrl(path)} controls preload="metadata" className="w-full" /></div>
@@ -197,11 +271,7 @@ export function MediaEmbed({ path, height, fill }: { path: string; height?: numb
   return (
     <div className="glass overflow-hidden rounded-[12px]" data-hold-menu>
       <EmbedHead path={path} icon={Icon} name={path.split("/").pop()!} />
-      {pdf ? (
-        isDesktop()
-          ? <iframe src={rawUrl(path)} title={path.split("/").pop()} className="block w-full bg-card" style={{ height: height ?? 520 }} />
-          : null
-      ) : video ? (
+      {video ? (
         <video src={rawUrl(path)} controls playsInline preload="metadata" onLoadedMetadata={check} className="block w-full" style={height ? { height } : undefined} />
       ) : (
         <div className="px-3 pb-3"><audio src={rawUrl(path)} controls preload="metadata" className="w-full" /></div>

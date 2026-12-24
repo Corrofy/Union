@@ -1,6 +1,6 @@
 {
   "compilerOptions": {
-    "paths": { "@/*": ["./web/src/*"], "@union": ["./web/src/api.ts"], "@plugins/*": ["./plugins/core/*"] },
+    "paths": { "@/*": ["./web/src/*"], "@union": ["./web/src/api.ts"], "@plugins/*": ["./plugins/core/*"], "pdfjs-dist/build/pdf.mjs": ["./node_modules/pdfjs-dist/types/src/pdf.d.ts"] },
     "incremental": true,
     "tsBuildInfoFile": "./.tsbuild/tsconfig.app.tsbuildinfo",
     "target": "es2023",

@@ -1,10 +1,10 @@
 # Release builds for Union Full (the complete original app), triggered by a
 # `full-v*` tag, for example:
 #
-#   git tag -a full-v0.16.0 -m "Union Full 0.16.0" && git push origin full-v0.16.0
+#   git tag -a full-v0.16.1 -m "Union Full 0.16.1" && git push origin full-v0.16.1
 #
 # Linux and Windows publish right away. macOS is built by release-mac.yml
-# (tag `full-v0.16.0-mac`) and its files are added to the same release, because
+# (tag `full-v0.16.1-mac`) and its files are added to the same release, because
 # GitHub's hosted macOS runners often queue and cancel when capacity is short.
 
 name: Release Full
@@ -83,18 +83,18 @@ jobs:
           set -euo pipefail
           mkdir -p dist
           ls -l dist-app
-          appimage=$(ls dist-app/Union-*.AppImage | head -n 1)
-          deb=$(ls dist-app/union_*.deb | head -n 1)
-          cp "$appimage" "dist/union-full-linux-${{ matrix.arch }}.AppImage"
-          cp "$deb" "dist/union-full-linux-${{ matrix.arch }}.deb"
-          unpacked=$(find dist-app -maxdepth 1 -type d -name 'linux*-unpacked' | head -n 1)
-          [ -n "$unpacked" ] || { echo "::error::no unpacked Linux directory in dist-app"; exit 1; }
+          [ -x dist-app/union ] || { echo "::error::no single-file Linux binary in dist-app/union"; exit 1; }
+          name="union-full-linux-${{ matrix.arch }}"
           stage="$RUNNER_TEMP/stage-linux"
-          rm -rf "$stage" && mkdir -p "$stage"
-          cp -a "$unpacked/." "$stage/"
-          cp -a resources/linux/icons "$stage/icons"
-          cp resources/linux/union.desktop "$stage/union.desktop"
-          tar -czf "dist/union-full-linux-${{ matrix.arch }}.tar.gz" -C "$stage" .
+          rm -rf "$stage" && mkdir -p "$stage/$name"
+          cp dist-app/union "$stage/$name/union"
+          chmod 755 "$stage/$name/union"
+          cp tools/linux-desktop/install.sh "$stage/$name/install.sh"
+          chmod 755 "$stage/$name/install.sh"
+          cp resources/linux/union.desktop "$stage/$name/union.desktop"
+          cp -a resources/linux/icons "$stage/$name/icons"
+          cp README.md LICENSE NOTICE "$stage/$name/"
+          tar -czf "dist/$name.tar.gz" -C "$stage" "$name"
           ls -l dist
       - uses: actions/upload-artifact@v7
         with:
@@ -191,35 +191,30 @@ jobs:
           {
             echo "## Union Full ${version}"
             echo
-            echo "The complete original app, renamed to Union. Everything is included:"
-            echo "agents, browser, themes, plugins, terminals and all four layouts."
-            echo "Zen is the default layout, the guide lives in \`Example/Guide.md\`, and"
-            echo "the bundled fonts are Inter, Source Serif 4, JetBrains Mono Nerd Font"
-            echo "and STIX Two Math."
+            echo "The complete original app, renamed to Union. All features are included."
+            echo "Zen is the default layout, the guide is \`Example/Guide.md\`, and the"
+            echo "fonts and PDF viewer match the bloatless edition."
             echo
-            echo "## Downloads"
+            echo "## Install"
             echo
-            echo "The installer asks whether you want the bloatless or the full edition:"
+            echo "Linux and macOS:"
             echo
-            echo '```'
+            echo '```sh'
             echo "curl -fsSL https://cdn.jsdelivr.net/gh/${GITHUB_REPOSITORY}@main/install.sh | sh"
             echo '```'
             echo
-            echo "Or pick a file from this release:"
+            echo "Windows (PowerShell):"
             echo
-            echo "- Linux x86_64: \`union-full-linux-x86_64.tar.gz\`, \`.AppImage\`, \`.deb\`"
-            echo "- Linux arm64: \`union-full-linux-aarch64.tar.gz\`, \`.AppImage\`, \`.deb\`"
-            echo "- macOS Intel: \`union-full-mac-x64.zip\`, \`.dmg\` (added when a macOS runner finishes)"
-            echo "- macOS Apple Silicon: \`union-full-mac-arm64.zip\`, \`.dmg\` (added when a macOS runner finishes)"
-            echo "- Windows x64: \`union-full-win-x64.exe\`"
-            echo "- Windows arm64: \`union-full-win-arm64.exe\`"
+            echo '```powershell'
+            echo "irm https://cdn.jsdelivr.net/gh/${GITHUB_REPOSITORY}@main/install.ps1 | iex"
+            echo '```'
             echo
-            echo "The bloatless edition (Linux only, small and fast) is in the"
-            echo "repository's latest release."
+            echo "On Linux the script asks: 1) bloatless, 2) full."
             echo
-            echo "The macOS and Windows builds are not signed, so the system may ask"
-            echo "for confirmation on first launch. Verify downloads with"
-            echo "\`sha256sum -c --ignore-missing SHA256SUMS-full\`."
+            echo "Direct files: one Linux archive per architecture (\`union-full-linux-*.tar.gz\`),"
+            echo "one macOS zip per architecture (\`union-full-mac-*.zip\`), and one Windows"
+            echo "installer per architecture (\`union-full-win-*.exe\`)."
+            echo "Verify with \`sha256sum -c --ignore-missing SHA256SUMS-full\`."
           } > notes.md
           cat notes.md
 
@@ -236,3 +231,16 @@ jobs:
           else
             gh release create "$tag" --title "$title" --notes-file notes.md --prerelease dist/*
           fi
+
+      - name: Remove older full releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release list --limit 100 --json tagName,isPrerelease \
+            --jq '.[] | select(.isPrerelease == true) | .tagName' |
+          while read -r old; do
+            [ -n "$old" ] || continue
+            [ "$old" = "$GITHUB_REF_NAME" ] && continue
+            case "$old" in full-v*) gh release delete "$old" --yes --cleanup-tag ;; esac
+          done

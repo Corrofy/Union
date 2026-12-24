@@ -1,6 +1,6 @@
 # Builds the macOS files for a Union Full release and uploads them to the
 # release made by release.yml. Triggered by a tag with a `-mac` suffix, for
-# example `full-v0.16.0-mac`. Push the tag again to retry when GitHub cancels
+# example `full-v0.16.1-mac`. Push the tag again to retry when GitHub cancels
 # a queued macOS job because no runner was free.
 
 name: Release Full macOS
@@ -70,12 +70,6 @@ jobs:
           set -euo pipefail
           mkdir -p dist
           ls -l dist-app
-          for f in dist-app/*.dmg; do
-            case "$f" in
-              *arm64*) cp "$f" dist/union-full-mac-arm64.dmg ;;
-              *x64*) cp "$f" dist/union-full-mac-x64.dmg ;;
-            esac
-          done
           for f in dist-app/*.zip; do
             case "$f" in
               *arm64*) cp "$f" dist/union-full-mac-arm64.zip ;;

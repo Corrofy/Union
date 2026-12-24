@@ -15,7 +15,7 @@ EDITION="${UNION_EDITION:-}"
 INSTALL_DIR="${UNION_INSTALL_DIR:-$HOME/.local/bin}"
 # The bloatless app's release, and the full app's release. Both are tags in the same repository.
 BLOATLESS_VERSION="${UNION_VERSION:-latest}"
-FULL_VERSION="${UNION_FULL_VERSION:-full-v0.16.0}"
+FULL_VERSION="${UNION_FULL_VERSION:-full-v0.16.1}"
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 BIN_NAME="union"
 
@@ -34,9 +34,8 @@ Environment:
   UNION_EDITION       bloatless or full (skips the question)
   UNION_REPO          GitHub repository, default: Corrofy/Union
   UNION_VERSION       Bloatless release tag, default: latest
-  UNION_FULL_VERSION  Full release tag, default: full-v0.16.0
+  UNION_FULL_VERSION  Full release tag, default: full-v0.16.1
   UNION_INSTALL_DIR   Where the `union` command goes, default: ~/.local/bin
-  UNION_FULL_DIR      Where the full Linux app is unpacked, default: ~/.local/share/union-full
   UNION_BIN           A local bloatless binary to install (skips the download)
 
 Examples:
@@ -87,7 +86,7 @@ ask_edition() {
 }
 
 if [ -z "$EDITION" ]; then
-  ask_edition
+  if [ "$platform" = linux ]; then ask_edition; else EDITION=full; fi
 fi
 case "$EDITION" in
   full|bloated) EDITION=full ;;
@@ -207,50 +206,18 @@ install_full_linux() {
   download "${base}/SHA256SUMS-full" "$tmp/SHA256SUMS-full" 2>/dev/null || true
   check_sum "$tmp/$asset" "$tmp/SHA256SUMS-full" "$asset"
 
-  app_dir="${UNION_FULL_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/union-full}"
-  rm -rf "$app_dir"
-  mkdir -p "$app_dir"
-  tar -xzf "$tmp/$asset" -C "$app_dir"
-  [ -x "$app_dir/union" ] || { echo "The archive does not contain a union app." >&2; exit 1; }
+  mkdir -p "$tmp/unpack"
+  tar -xzf "$tmp/$asset" -C "$tmp/unpack"
+  dir=$(find "$tmp/unpack" -mindepth 1 -maxdepth 1 -type d | head -n 1)
+  [ -n "$dir" ] && [ -f "$dir/union" ] || { echo "The archive does not contain a union binary." >&2; exit 1; }
 
   mkdir -p "$INSTALL_DIR"
-  cat > "$INSTALL_DIR/$BIN_NAME" <<LAUNCH
-#!/bin/sh
-exec "$app_dir/union" "\$@"
-LAUNCH
-  chmod 755 "$INSTALL_DIR/$BIN_NAME"
+  install -m 755 "$dir/union" "$INSTALL_DIR/$BIN_NAME"
 
-  apps_dir="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
-  icons_dir="${XDG_DATA_HOME:-$HOME/.local/share}/icons/hicolor"
-  mkdir -p "$apps_dir" "$icons_dir"
-  if [ -d "$app_dir/icons/hicolor" ]; then
-    cp -r "$app_dir/icons/hicolor/." "$icons_dir/"
-  fi
-  icon_name="union"
-  [ -f "$icons_dir/512x512/apps/union.png" ] || icon_name="union"
-  exec_line="Exec=$INSTALL_DIR/$BIN_NAME %u"
-  case "$INSTALL_DIR/$BIN_NAME" in *[[:space:]]*) exec_line="Exec=\"$INSTALL_DIR/$BIN_NAME\" %u" ;; esac
-  cat > "$apps_dir/union.desktop" <<DESK
-[Desktop Entry]
-Type=Application
-Version=1.0
-Name=Union
-GenericName=Markdown vault
-Comment=Plain Markdown notes, linked and local, with every feature
-$exec_line
-Icon=$icon_name
-Terminal=false
-Categories=Office;Utility;TextEditor;
-Keywords=notes;markdown;vault;wiki;zettelkasten;knowledge;
-MimeType=inode/directory;text/markdown;text/csv;text/html;text/plain;x-scheme-handler/union;
-StartupNotify=true
-StartupWMClass=union
-DESK
-  if command -v update-desktop-database >/dev/null 2>&1; then
-    update-desktop-database "$apps_dir" >/dev/null 2>&1 || true
-  fi
-  if command -v gtk-update-icon-cache >/dev/null 2>&1; then
-    gtk-update-icon-cache -qtf "$icons_dir" >/dev/null 2>&1 || true
+  if [ -f "$dir/install.sh" ]; then
+    bash "$dir/install.sh" --binary "$INSTALL_DIR/$BIN_NAME" || true
+  elif [ -f "$ROOT/tools/linux-desktop/install.sh" ]; then
+    bash "$ROOT/tools/linux-desktop/install.sh" --binary "$INSTALL_DIR/$BIN_NAME" || true
   fi
   echo "Installed Union full: $INSTALL_DIR/$BIN_NAME"
 }

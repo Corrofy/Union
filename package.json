@@ -2,7 +2,7 @@
   "name": "union",
   "private": true,
   "license": "Apache-2.0",
-  "version": "0.16.0",
+  "version": "0.16.1",
   "type": "module",
   "engines": {
     "node": ">=23.6"
@@ -33,7 +33,7 @@
     "app:shell:dev": "node electron/dev.ts --install",
     "app:install": "node electron/install.ts",
     "release": "UNION_CLEAN_BUILD=1 npm run build && npm run smoke && UNION_RELEASE=1 node electron/stamp.ts && node tools/build_helpers.ts && UNION_RELEASE=1 electron-builder --mac --publish never",
-    "release:linux": "UNION_CLEAN_BUILD=1 npm run build && npm run smoke && UNION_RELEASE=1 node electron/stamp.ts && UNION_RELEASE=1 electron-builder --linux --publish never",
+    "release:linux": "UNION_CLEAN_BUILD=1 npm run build && npm run smoke && UNION_RELEASE=1 node electron/stamp.ts && UNION_RELEASE=1 electron-builder --linux dir --publish never && bash tools/build_single.sh",
     "release:nightly": "UNION_CLEAN_BUILD=1 npm run build && npm run smoke && UNION_RELEASE=1 UNION_CHANNEL=nightly node electron/stamp.ts && node tools/build_helpers.ts && UNION_RELEASE=1 electron-builder --mac --publish never -c electron/nightly.cjs",
     "release:linux:nightly": "UNION_CLEAN_BUILD=1 npm run build && npm run smoke && UNION_RELEASE=1 UNION_CHANNEL=nightly node electron/stamp.ts && UNION_RELEASE=1 electron-builder --linux --publish never -c electron/nightly.cjs",
     "release:win": "UNION_CLEAN_BUILD=1 npm run build && npm run smoke && UNION_RELEASE=1 node electron/stamp.ts && UNION_RELEASE=1 electron-builder --win --publish never",
@@ -95,6 +95,7 @@
     "marked": "^18.0.14",
     "mermaid": "^12.2.0",
     "node-pty": "1.2.0-beta.15",
+    "pdfjs-dist": "6.5.438",
     "pele": "^1.6.0",
     "perfect-freehand": "^1.2.3",
     "react": "^19.3.1",
@@ -164,7 +165,6 @@
     ],
     "npmRebuild": false,
     "afterPack": "electron/sign.cjs",
-    "artifactBuildCompleted": "electron/dmg.cjs",
     "publish": [],
     "files": [
       "package.json",
@@ -201,13 +201,6 @@
       "icon": "electron/mac/icon.png",
       "identity": null,
       "target": [
-        {
-          "target": "dmg",
-          "arch": [
-            "arm64",
-            "x64"
-          ]
-        },
         {
           "target": "zip",
           "arch": [
@@ -276,35 +269,9 @@
         ]
       }
     },
-    "dmg": {
-      "artifactName": "${productName}-${arch}.${ext}",
-      "title": "${productName}",
-      "background": "electron/mac/dmg-background.png",
-      "window": {
-        "width": 660,
-        "height": 400
-      },
-      "iconSize": 128,
-      "iconTextSize": 13,
-      "contents": [
-        {
-          "x": 170,
-          "y": 180,
-          "type": "file"
-        },
-        {
-          "x": 490,
-          "y": 180,
-          "type": "link",
-          "path": "/Applications"
-        }
-      ],
-      "writeUpdateInfo": false
-    },
     "linux": {
       "target": [
-        "AppImage",
-        "deb"
+        "dir"
       ],
       "category": "Office",
       "icon": "web/public/icon-512.png",
@@ -347,13 +314,6 @@
         }
       ]
     },
-    "appImage": {
-      "artifactName": "Union-${version}-${arch}.AppImage"
-    },
-    "deb": {
-      "artifactName": "union_${version}_${arch}.deb",
-      "packageCategory": "editors"
-    },
     "win": {
       "target": [
         "nsis"
@@ -392,10 +352,7 @@
         ],
         "role": "Viewer"
       }
-    ],
-    "toolsets": {
-      "appimage": "1.0.3"
-    }
+    ]
   },
   "allowScripts": {
     "electron-winstaller": false,
