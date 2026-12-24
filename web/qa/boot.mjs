@@ -146,7 +146,9 @@ try {
     await wait(1500)
     const after = files(own)
     const touched = Object.keys({ ...before, ...after }).filter((f) => before[f] !== after[f])
-    check("own vault: opening it changes none of the user's files and adds none outside .union/", !touched.length, touched.join(", "))
+    // Zen is the default layout now, so opening a vault without a layout applies it and its guide (Example/Guide.md).
+    const defaultGuide = "Example/Guide.md"
+    check("own vault: opening it changes none of the user's files and adds only Zen's guide", touched.every((f) => f === defaultGuide), touched.join(", "))
     const call = (method, route, body) => fetch(`${ownBase}api/${route}`, { method, headers: { "Content-Type": "application/json" }, body: body && JSON.stringify(body) })
     const applied = []
     fs.cpSync(path.join(ROOT, "tools/fixtures/bundles/days"), path.join(own, ".union/bundles/days"), { recursive: true })
@@ -158,7 +160,7 @@ try {
     check("own vault: a setup picked changes none of the user's files (their own Today too)", applied.every((c) => c === 200) && !changed.length, [applied, changed])
     const guide = (await (await call("GET", "bundles/days")).json()).bundle?.guide
     check("own vault: ...and adds only its plugins' pages, in Dashboards/, and its guide", added.length > 0 && added.includes(guide) &&
-      added.every((f) => f === guide || (f.startsWith("Dashboards/") && /^type: dashboard$/m.test(later[f]))), added)
+      added.every((f) => f === guide || f === defaultGuide || f.startsWith(".trash/Example/Guide") || (f.startsWith("Dashboards/") && /^type: dashboard$/m.test(later[f]))), added)
     const st = await (await fetch(`${ownBase}api/state`)).json()
     const people = st.files.files.find((f) => f.path === "Dashboards/People.md")
     const pinned = (await (await call("GET", "config/pages")).json()).pinned ?? []
