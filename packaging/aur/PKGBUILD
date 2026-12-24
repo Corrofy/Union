@@ -15,8 +15,8 @@ options=('!strip' '!debug')
 _release="https://github.com/Corrofy/Union/releases/download/full-v${pkgver}"
 source_x86_64=("union-full-linux-x86_64.tar.gz::${_release}/union-full-linux-x86_64.tar.gz")
 source_aarch64=("union-full-linux-aarch64.tar.gz::${_release}/union-full-linux-aarch64.tar.gz")
-sha256sums_x86_64=('PLACEHOLDER_X86_64')
-sha256sums_aarch64=('PLACEHOLDER_AARCH64')
+sha256sums_x86_64=('c7a8cae7d350514353922a32c9f2c9dd67e672eafcaf4a34a88717b1049e9ccf')
+sha256sums_aarch64=('4b06077d47e27ec25522bfe7bda458bc7c84a564f0ecaae48a17635bca1dcc99')
 
 package() {
   rm -rf "$srcdir"/union-full-linux-*
