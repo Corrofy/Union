@@ -1,0 +1,24 @@
+{
+  "name": "union",
+  "description": "Skills for agents working in a Union vault",
+  "owner": {
+    "name": "Union",
+    "url": "https://github.com/Union"
+  },
+  "plugins": [
+    {
+      "name": "union",
+      "source": "./skills",
+      "description": "Read and write a Union vault (its rules, the vau CLI and MCP, the Markdown it reads) and write vault plugins",
+      "author": {
+        "name": "Union",
+        "url": "https://github.com/Union"
+      },
+      "homepage": "https://github.com/Union/union",
+      "repository": "https://github.com/Union/union",
+      "license": "Apache-2.0",
+      "keywords": ["union", "vault", "markdown", "notes", "mcp"],
+      "skills": ["./"]
+    }
+  ]
+}

@@ -1,0 +1,39 @@
+import { choose, isMac, notify, notifyError, openView, plural, secretDialog } from "@union"
+import { engine, type AgentLogins } from "./engine"
+
+const HERE = isMac ? "this Mac" : "this computer"
+const fileName = (file: string) => file.split("/").pop() ?? file
+const count = (n: number, free: number) => `${plural(n, "entry", "entries")}, ${free} free to use without asking`
+
+async function adoptFile(chosen?: string) {
+  const file = chosen ?? (await engine("logins:choose"))
+  if (!file) return
+  const kept = isMac ? "Kept in this Mac's Keychain" : "Kept in this computer's keyring (with none, only till the app quits)"
+  const given = await secretDialog({ title: `Password of ${fileName(file)}`, confirm: "Use", field: "secret",
+    body: `${kept}, never in the vault. The browser fills agents' logins from it; agents never see what's in it.` })
+  if (!given) return
+  try {
+    const r = await engine("logins:set", file, given.value)
+    if (!r) return
+    if (r.error) notify(`Couldn't use ${fileName(file)}: ${r.error}`, { kind: "error" })
+    else notify(`Agents can log in with ${fileName(file)}${r.held ? " till the app quits (no keyring here)" : ""}: ${count(r.entries ?? 0, r.free ?? 0)}`, { action: { label: "Passkeys", run: () => openView("agent-passkeys") } })
+  } catch (e) { notifyError(e, `Couldn't use ${fileName(file)}`) }
+}
+
+export async function passwordsForAgents() {
+  let st: AgentLogins | undefined
+  try { st = await engine("logins:status") } catch (e) { return notifyError(e, "Couldn't read the passwords for agents") }
+  if (!st) return void adoptFile()
+  choose({
+    title: "Passwords for agents", placeholder: "Passwords for agents",
+    heading: `${fileName(st.file)}: ${st.error ?? count(st.entries ?? 0, st.free ?? 0)}`,
+    items: [...(st.locked ? [{ id: "unlock", label: "Type its password…" }] : []), { id: "passkeys", label: "Passkeys that approve logins…" },
+      { id: "file", label: "Use another file…" }, { id: "forget", label: "Stop using it" }],
+    onPick: (it) => {
+      if (it.id === "unlock") void adoptFile(st.file)
+      else if (it.id === "passkeys") openView("agent-passkeys")
+      else if (it.id === "file") void adoptFile()
+      else void engine("logins:forget").then(() => notify(`Agents no longer log in with your passwords on ${HERE}`), (e) => notifyError(e, "Couldn't stop it"))
+    },
+  })
+}

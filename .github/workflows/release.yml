@@ -1,0 +1,284 @@
+# Release builds for Union Full (the complete original app), triggered by a
+# `full-v*` tag, for example:
+#
+#   git tag -a full-v0.16.0 -m "Union Full 0.16.0" && git push origin full-v0.16.0
+#
+# The Linux, macOS and Windows jobs build unsigned desktop packages. The final
+# job collects them under stable names, writes SHA256SUMS-full, and publishes a
+# prerelease so the bloatless release stays the repository's "latest" release.
+
+name: Release Full
+
+on:
+  push:
+    tags: ["full-v*"]
+
+permissions:
+  contents: write
+  id-token: write
+  attestations: write
+
+jobs:
+  version:
+    name: Tag matches package.json
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Compare
+        run: |
+          tag="${GITHUB_REF_NAME#full-v}"
+          manifest=$(node -p 'require("./package.json").version')
+          echo "tag=$tag manifest=$manifest"
+          if [ "$tag" != "$manifest" ]; then
+            echo "::error::tag $GITHUB_REF_NAME does not match package.json version $manifest"
+            exit 1
+          fi
+
+  linux:
+    name: Linux ${{ matrix.arch }}
+    needs: version
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: x86_64
+          - runner: ubuntu-24.04-arm
+            arch: aarch64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+      - run: npm ci
+      - uses: ./.github/actions/apt-cache
+        with:
+          name: release
+      - run: npx playwright-core install --with-deps chromium
+      - uses: ./.github/actions/apt-cache
+        with:
+          name: release
+          save: "true"
+      - name: Build and package
+        run: |
+          set -o pipefail
+          UNION_UNSIGNED=1 npm run release:linux 2>&1 | tee "$RUNNER_TEMP/log-linux.txt"
+      - name: Report failure
+        if: failure()
+        run: |
+          for f in "$RUNNER_TEMP"/log-*.txt; do
+            [ -f "$f" ] || continue
+            echo "=== $f ==="
+            tail -n 40 "$f"
+            msg=$(tail -n 15 "$f" | tr '\n' ' ' | cut -c1-1000)
+            echo "::error title=$(basename "$f")::$msg"
+          done
+      - name: Collect assets
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          ls -l dist-app
+          appimage=$(ls dist-app/Union-*.AppImage | head -n 1)
+          deb=$(ls dist-app/union_*.deb | head -n 1)
+          cp "$appimage" "dist/union-full-linux-${{ matrix.arch }}.AppImage"
+          cp "$deb" "dist/union-full-linux-${{ matrix.arch }}.deb"
+          unpacked=$(find dist-app -maxdepth 1 -type d -name 'linux*-unpacked' | head -n 1)
+          [ -n "$unpacked" ] || { echo "::error::no unpacked Linux directory in dist-app"; exit 1; }
+          stage="$RUNNER_TEMP/stage-linux"
+          rm -rf "$stage" && mkdir -p "$stage"
+          cp -a "$unpacked/." "$stage/"
+          cp -a resources/linux/icons "$stage/icons"
+          cp resources/linux/union.desktop "$stage/union.desktop"
+          tar -czf "dist/union-full-linux-${{ matrix.arch }}.tar.gz" -C "$stage" .
+          ls -l dist
+      - uses: actions/upload-artifact@v7
+        with:
+          name: linux-${{ matrix.arch }}
+          path: dist/*
+          if-no-files-found: error
+
+  mac:
+    name: macOS
+    needs: version
+    runs-on: macos-15
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+      - run: npm ci
+      - run: npx playwright-core install chromium
+      - name: Build and package
+        run: |
+          set -o pipefail
+          UNION_UNSIGNED=1 npm run release 2>&1 | tee "$RUNNER_TEMP/log-mac.txt"
+      - name: Report failure
+        if: failure()
+        run: |
+          for f in "$RUNNER_TEMP"/log-*.txt; do
+            [ -f "$f" ] || continue
+            echo "=== $f ==="
+            tail -n 40 "$f"
+            msg=$(tail -n 15 "$f" | tr '\n' ' ' | cut -c1-1000)
+            echo "::error title=$(basename "$f")::$msg"
+          done
+      - name: Collect assets
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          ls -l dist-app
+          for f in dist-app/*.dmg; do
+            case "$f" in
+              *arm64*) cp "$f" dist/union-full-mac-arm64.dmg ;;
+              *x64*) cp "$f" dist/union-full-mac-x64.dmg ;;
+            esac
+          done
+          for f in dist-app/*.zip; do
+            case "$f" in
+              *arm64*) cp "$f" dist/union-full-mac-arm64.zip ;;
+              *) cp "$f" dist/union-full-mac-x64.zip ;;
+            esac
+          done
+          ls -l dist
+      - uses: actions/upload-artifact@v7
+        with:
+          name: mac
+          path: dist/*
+          if-no-files-found: error
+
+  windows:
+    name: Windows ${{ matrix.arch }}
+    needs: version
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-2025
+            arch: x64
+          - runner: windows-11-arm
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+      - run: npm config set script-shell "$(cygpath -w "$(command -v bash)")"
+      - run: npm ci
+      - run: npx playwright-core install chromium
+      - name: Build and package
+        run: |
+          set -o pipefail
+          UNION_UNSIGNED=1 npm run release:win 2>&1 | tee "$RUNNER_TEMP/log-win.txt"
+      - name: Report failure
+        if: failure()
+        run: |
+          for f in "$RUNNER_TEMP"/log-*.txt; do
+            [ -f "$f" ] || continue
+            echo "=== $f ==="
+            tail -n 40 "$f"
+            msg=$(tail -n 15 "$f" | tr '\n' ' ' | cut -c1-1000)
+            echo "::error title=$(basename "$f")::$msg"
+          done
+      - name: Collect assets
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          ls -l dist-app
+          exe=$(ls dist-app/*Setup-*.exe | head -n 1)
+          cp "$exe" "dist/union-full-win-${{ matrix.arch }}.exe"
+          ls -l dist
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows-${{ matrix.arch }}
+          path: dist/*
+          if-no-files-found: error
+
+  publish:
+    name: Publish release
+    needs: [linux, mac, windows]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Checksums and scripts
+        run: |
+          set -euo pipefail
+          cp install.sh install.ps1 dist/
+          cd dist
+          find . -maxdepth 1 -type f ! -name SHA256SUMS-full -printf '%P\n' \
+            | sort | xargs sha256sum > SHA256SUMS-full
+          cat SHA256SUMS-full
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: |
+            dist/union-full-*
+
+      - name: Release notes
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#full-v}"
+          {
+            echo "## Union Full ${version}"
+            echo
+            echo "The complete original app, renamed to Union. Everything is included:"
+            echo "agents, browser, themes, plugins, terminals and all four layouts."
+            echo "Zen is the default layout, the guide lives in \`Example/Guide.md\`, and"
+            echo "the bundled fonts are Inter, Source Serif 4, JetBrains Mono Nerd Font"
+            echo "and STIX Two Math."
+            echo
+            echo "## Downloads"
+            echo
+            echo "The installer asks whether you want the bloatless or the full edition:"
+            echo
+            echo '```'
+            echo "curl -fsSL https://cdn.jsdelivr.net/gh/${GITHUB_REPOSITORY}@main/install.sh | sh"
+            echo '```'
+            echo
+            echo "Or pick a file from this release:"
+            echo
+            echo "- Linux x86_64: \`union-full-linux-x86_64.tar.gz\`, \`.AppImage\`, \`.deb\`"
+            echo "- Linux arm64: \`union-full-linux-aarch64.tar.gz\`, \`.AppImage\`, \`.deb\`"
+            echo "- macOS Intel: \`union-full-mac-x64.zip\`, \`.dmg\`"
+            echo "- macOS Apple Silicon: \`union-full-mac-arm64.zip\`, \`.dmg\`"
+            echo "- Windows x64: \`union-full-win-x64.exe\`"
+            echo "- Windows arm64: \`union-full-win-arm64.exe\`"
+            echo
+            echo "The bloatless edition (Linux only, small and fast) is in the"
+            echo "repository's latest release."
+            echo
+            echo "The macOS and Windows builds are not signed, so the system may ask"
+            echo "for confirmation on first launch. Verify downloads with"
+            echo "\`sha256sum -c --ignore-missing SHA256SUMS-full\`."
+          } > notes.md
+          cat notes.md
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release create "$GITHUB_REF_NAME" \
+            --title "Union Full ${GITHUB_REF_NAME#full-v}" \
+            --notes-file notes.md \
+            --prerelease \
+            dist/*

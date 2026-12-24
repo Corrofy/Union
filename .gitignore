@@ -1,0 +1,24 @@
+data/
+.DS_Store
+node_modules
+web/dist/
+web/qa/shots/
+dist-app/
+dist-test/
+plugins/core/audio-recorder/bin/
+plugins/core/sync-conflicts/bin/
+electron/bin/
+electron/build.json
+electron/shell.json
+electron/cli.json
+.obsidian/
+CLAUDE.local.md
+web/dist-demo/
+
+# The vault this checkout is opened as (the app writes its own here)
+.union/
+# (Claude Code writes a mod's types into it as it loads one)
+plugins/core/terminal/claude-pictures/.claude-plugin/types/
+plugins/core/terminal/claude-pictures/tsconfig.json
+.tsbuild/
+.compile-cache/

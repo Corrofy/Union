@@ -1,0 +1,28 @@
+const SITE = "https://union.com"
+
+export type Repo = { owner: string; name: string; dir: string | null; tag: string | null }
+
+const SEG = /^[\w.-]+$/
+
+/** The repository in what someone pastes or opens: owner/name[/folder][@tag], gh:…, a github.com address (…/tree/<branch>/
+ *  <folder>: the branch is dropped), or a bundle's link (union.com/b/…, union://bundle/…). Null when it names none. */
+export function parseRepo(given: string): Repo | null {
+  let s = given.trim().replace(/[?#].*$/, "")
+  let gh = false
+  s = s.replace(/^gh:/i, "").replace(/^union:\/\/bundle\//i, "").replace(/^(https?:\/\/)?(www\.)?union\.com\/b\//i, "")
+  s = s.replace(/^(https?:\/\/)?(www\.)?github\.com\//i, () => { gh = true; return "" }).replace(/\/+$/, "")
+  let tag: string | null = null
+  const at = /@([\w.+-]+)$/.exec(s)
+  if (at) { tag = at[1]; s = s.slice(0, at.index) }
+  const parts = s.split("/")
+  if (gh && (parts[2] === "tree" || parts[2] === "blob")) parts.splice(2, 2)
+  if (parts.length < 2 || parts.some((p) => !SEG.test(p) || /^\.+$/.test(p))) return null
+  const [owner, repo, ...dir] = parts
+  const name = repo.replace(/\.git$/, "")
+  if (!name || (dir.length && repo !== name)) return null
+  return { owner, name, dir: dir.join("/") || null, tag }
+}
+
+export const repoText = (r: Repo, withTag = true) => `${r.owner}/${r.name}${r.dir ? `/${r.dir}` : ""}${withTag && r.tag ? `@${r.tag}` : ""}`
+
+export const webLink = (r: Repo) => `${SITE}/b/${repoText(r, false)}`

@@ -1,0 +1,8 @@
+// The iPhone app's settings, for both of its targets (the app and its share extension). Your own team goes in
+// Local.xcconfig, next to this one and not in git: `DEVELOPMENT_TEAM = <team id>` (Xcode > Settings > Accounts), and
+// `UNION_BUNDLE_ID = <yours>` when another team has app.union.ios.
+UNION_BUNDLE_ID = app.union.ios
+UNION_APP_GROUP = group.$(UNION_BUNDLE_ID)
+MARKETING_VERSION = 0.15.0
+CURRENT_PROJECT_VERSION = 1
+#include? "Local.xcconfig"

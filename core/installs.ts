@@ -1,0 +1,308 @@
+import { execFile } from "node:child_process"
+import crypto from "node:crypto"
+import fs from "node:fs"
+import os from "node:os"
+import path from "node:path"
+import { pathToFileURL } from "node:url"
+import { OpError } from "./ops.ts"
+import { today } from "./plugins.ts"
+import { DISCLOSURES, disclosuresOf } from "./pluginmeta.ts"
+import { ignoreOf, settingsFile, userFilesOf, walk } from "./rules.ts"
+import { notesOf, type Update } from "./updates.ts"
+import { compareVersions, tagVersion } from "./version.ts"
+import type { Manifest } from "./contracts/manifest.ts"
+import { checkVaultPlugin, DIR, digestOf } from "./vaultplugins.ts"
+import { unzip } from "./unzip.ts"
+import { removeTree, type Item, type Vault } from "./vault.ts"
+import { gitEnv } from "./gitenv.ts"
+import { messageOf } from "./values.ts"
+
+export type Locked = { source: string; repo: string | null; tag: string | null; commit: string | null; version: string; hash: string; installed: string
+  history?: Update[]
+  skip?: string
+  moved?: true }
+const LOCK = "plugins-lock"
+const HISTORY_MAX = 30
+
+export type Source = { given: string; url: string | null; folder: string | null; repo: string | null; dir: string | null; tag: string | null
+  archive?: { url: string; sha256: string }
+  commit?: string | null }
+
+export const COMMIT = /^[0-9a-f]{40}$/
+
+const ARCHIVE = /^(https?):\/\/([^/?#]+)(\/[^?#]*\.zip)(\?[^#]*)?(?:#sha256=([0-9a-fA-F]{64}))?$/i
+const LOOPBACK = /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i
+const ZIP_MAX = 64 << 20, UNZIPPED_MAX = 256 << 20, ENTRIES_MAX = 5000
+
+const STABLE = /^v?\d+\.\d+\.\d+$/
+const GIT_TIMEOUT = 120_000
+
+export function parseSource(given: string, tag?: string | null): Source {
+  let s = given.trim()
+  let at: string | null = tag?.trim() || null
+  // (git would read it as an option: -u<cmd> runs a command)
+  if (s.startsWith("-") || at?.startsWith("-")) throw new OpError(`'${given}' isn't a plugin's source: it starts with a dash`)
+  const cut = (re: RegExp) => { const m = re.exec(s); if (m) { s = s.slice(0, m.index); at ??= m[1] } }
+  // (Windows' too: C:\x, \\server\x, .\x)
+  const local = /^(\/|~[\\/]|\.\.?[\\/]|\.\.?$|[a-z]:[\\/]|\\\\)/i.test(s)
+  if (local) {
+    const expand = (p: string) => path.resolve(p.replace(/^~(?=[\\/])/, os.homedir()))
+    if (!fs.existsSync(expand(s))) cut(/@([\w.+-]+)$/)
+    const dir = expand(s)
+    if (!fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) throw new OpError(`there's no folder ${dir}`, 404)
+    return fs.existsSync(path.join(dir, ".git")) ? { given, url: pathToFileURL(dir).href, folder: null, repo: null, dir: null, tag: at }
+      : { given, url: null, folder: dir, repo: null, dir: null, tag: null }
+  }
+  const zip = ARCHIVE.exec(s)
+  if (zip) {
+    const [, scheme, host, file, , hash] = zip
+    if (scheme.toLowerCase() !== "https" && !LOOPBACK.test(host)) throw new OpError(`a plugin's zip is fetched over https only: ${scheme}://${host}${file}`)
+    if (!hash) throw new OpError(`a plugin's zip needs its hash after its address, #sha256=<64 hex digits>, so what's installed is what was meant: ${scheme}://${host}${file}`)
+    return { given: `${scheme}://${host}${file}#sha256=${hash.toLowerCase()}`, url: null, folder: null, repo: null, dir: null, tag: null,
+      archive: { url: s.replace(/#.*$/, ""), sha256: hash.toLowerCase() } }
+  }
+  if (/^(https?|ssh|git|file):\/\//i.test(s) || /^[\w.-]+@[\w.-]+:/.test(s)) {
+    cut(/@([\w.+-]+)$/)
+    const gh = /github\.com[/:]([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/i.exec(s)
+    return { given, url: s, folder: null, repo: gh ? `${gh[1]}/${gh[2]}` : null, dir: null, tag: at }
+  }
+  cut(/@([\w.+-]+)$/)
+  const m = /^([\w.-]+)\/([\w.-]+?)(?:\.git)?((?:\/[\w.-]+)*)$/.exec(s)
+  const dir = m?.[3].slice(1) || null
+  if (!m || dir?.split("/").some((p) => /^\.+$/.test(p))) {
+    throw new OpError(`'${given}' isn't a plugin's source: owner/name on GitHub (owner/name/folder for one of several in it, with @tag), a git URL, or a folder`)
+  }
+  const base = (process.env.UNION_GITHUB || "https://github.com").replace(/\/+$/, "")
+  return { given, url: `${base}/${m[1]}/${m[2]}${base === "https://github.com" ? ".git" : ""}`, folder: null, repo: `${m[1]}/${m[2]}`, dir,
+    tag: at && dir && !at.includes("/") ? `${dir}/${at}` : at }
+}
+
+/** git with these arguments (never a shell; no prompts for a password): its output, or an OpError with its message.
+ *  Files come out as they're stored: Windows' git turns LF into CRLF by default, and they'd no longer be the ones recorded. */
+export function git(args: string[], cwd?: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    execFile("git", ["-c", "core.autocrlf=false", ...args], { cwd, timeout: GIT_TIMEOUT, maxBuffer: 16 << 20, env: gitEnv({ GIT_TERMINAL_PROMPT: "0", GIT_ASKPASS: "", SSH_ASKPASS: "" }) },
+      (err, stdout, stderr) => (err ? reject((err as { code?: unknown }).code === "ENOENT" && (!cwd || fs.existsSync(cwd)) ? new OpError(NO_GIT, 503)
+        : new OpError(`git ${args.find((a, i) => !a.startsWith("-") && args[i - 1] !== "-c")}: ${(String(stderr).trim().split("\n").at(-1) || err.message).slice(0, 300)}`, 502)) : resolve(String(stdout))))
+  })
+}
+const NO_GIT = `plugins are installed with git, which isn't on this machine: install it (${process.platform === "win32" ? "https://git-scm.com/download/win"
+  : process.platform === "darwin" ? "xcode-select --install" : "your system's git package"}), then restart Union`
+
+export async function checkout(url: string, ref: string | null, dir: string, sub: string | null = null) {
+  fs.mkdirSync(dir, { recursive: true })
+  await git(["init", "--quiet"], dir)
+  if (sub) await git(["sparse-checkout", "set", "--cone", "--sparse-index", sub], dir)
+  await git(["fetch", "--quiet", "--depth", "1", "--no-tags", url, ref ?? "HEAD"], dir)
+  await git(["-c", "core.symlinks=false", "-c", "advice.detachedHead=false", "checkout", "--quiet", "FETCH_HEAD"], dir)
+  return (await git(["rev-parse", "HEAD"], dir)).trim()
+}
+
+/** Newest first; pre-releases only when asked by name. */
+export async function tagsOf(url: string, dir: string | null = null): Promise<string[]> {
+  const out = await git(["ls-remote", "--tags", "--refs", url])
+  return out.split("\n").map((l) => l.split("\trefs/tags/")[1]?.trim())
+    .filter((t): t is string => !!t && (dir ? t.startsWith(`${dir}/`) && STABLE.test(t.slice(dir.length + 1)) : STABLE.test(t)))
+    .sort((a, b) => compareVersions(tagVersion(b), tagVersion(a))!)
+}
+
+async function headOf(url: string) {
+  return (await git(["ls-remote", url, "HEAD"])).split("\t")[0].trim() || null
+}
+
+export type Fetched = { dir: string; id: string; manifest: Manifest; tag: string | null; commit: string | null; untagged: boolean; done: () => void }
+
+export async function fetchSource(src: Source, tiers: Map<string, string>, vault: Map<string, string>): Promise<Fetched> {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "union-install-"))
+  const done = () => removeTree(tmp)
+  try {
+    let from: string, tag: string | null = null, commit: string | null = null, untagged = false
+    if (src.folder) from = src.folder
+    else if (src.archive) from = await unpack(src, path.join(tmp, "zip"))
+    else if (src.commit) {
+      if (!COMMIT.test(src.commit)) throw new OpError(`'${src.commit}' isn't a commit: its full sha, 40 hex digits`)
+      tag = src.tag ?? null
+      untagged = !tag
+      from = path.join(tmp, "clone")
+      commit = await checkout(src.url!, src.commit, from, src.dir)
+      if (commit !== src.commit) throw new OpError(`${src.repo ?? src.url} gave commit ${commit} for ${src.commit}`, 502)
+      if (src.dir) {
+        from = path.join(from, src.dir)
+        if (!fs.existsSync(path.join(from, "manifest.json"))) throw new OpError(`${src.repo ?? src.url} has no plugin in ${src.dir}/ at commit ${commit.slice(0, 7)}`, 404)
+      }
+    } else {
+      tag = src.tag ?? (await tagsOf(src.url!, src.dir))[0] ?? null
+      untagged = !tag
+      from = path.join(tmp, "clone")
+      commit = await checkout(src.url!, tag, from, src.dir)
+      if (src.dir) {
+        from = path.join(from, src.dir)
+        if (!fs.existsSync(path.join(from, "manifest.json"))) throw new OpError(`${src.repo ?? src.url} has no plugin in ${src.dir}/${tag ? ` at ${tag}` : ""}`, 404)
+      }
+    }
+    let manifest: Item
+    try { manifest = JSON.parse(fs.readFileSync(path.join(from, "manifest.json"), "utf8")) } catch (e) {
+      throw new OpError(`${src.given}${tag ? ` at ${tag}` : ""} has no readable manifest.json at its top (${messageOf(e)})`, 422)
+    }
+    const id = typeof manifest.id === "string" ? manifest.id : ""
+    if (!/^[a-z][a-z0-9-]*$/.test(id)) throw new OpError(`${src.given}: its manifest's id must be lowercase letters, digits and dashes`, 422)
+    if (tiers.has(id)) throw new OpError(`${src.given} is '${id}', which is one of the app's own plugins: it can't be installed`, 409)
+    const dir = path.join(tmp, "stage", id)
+    stage(from, dir)
+    const ids = new Map([...[...vault.keys()].map((v): [string, string] => [v, "vault"]), [id, "vault"], ...tiers])
+    const label = `${DIR}/${id}`
+    const checked = checkVaultPlugin(dir, { ids, label, tag, installable: true, manifest, dirOf: (r) => vault.get(r) ?? path.join(path.dirname(dir), r) })
+    if (checked.problems.length || !checked.manifest) throw new OpError(`${src.given}${tag ? ` at ${tag}` : ""} can't be installed`, 422, checked.problems)
+    return { dir, id, manifest: checked.manifest, tag, commit, untagged, done }
+  } catch (e) {
+    try { done() } catch { /* (what failed is e, not its cleanup) */ }
+    throw e
+  }
+}
+
+export function stage(from: string, dir: string) {
+  const ignored = ignoreOf(from)
+  for (const f of walk(from)) {
+    if (fs.lstatSync(f).isSymbolicLink() || ignored(path.relative(from, f))) continue
+    const to = path.join(dir, path.relative(from, f))
+    fs.mkdirSync(path.dirname(to), { recursive: true })
+    fs.copyFileSync(f, to)
+  }
+}
+
+async function unpack(src: Source, to: string): Promise<string> {
+  const { url, sha256 } = src.archive!, shown = src.given.replace(/#.*$/, "")
+  let r: Response
+  try { r = await fetch(url, { redirect: "follow", signal: AbortSignal.timeout(GIT_TIMEOUT) }) } catch (e) {
+    throw new OpError(`couldn't download ${shown}: ${messageOf(e)}`, 502)
+  }
+  if (!r.ok) throw new OpError(`couldn't download ${shown}: it answered ${r.status}`, 502)
+  if (r.redirected && !/^https:/i.test(r.url) && !LOOPBACK.test(new URL(r.url).host)) throw new OpError(`${shown} sent the download elsewhere over plain http`, 502)
+  if (Number(r.headers.get("content-length") ?? 0) > ZIP_MAX) throw new OpError(`${shown} is over ${ZIP_MAX >> 20} MB`, 413)
+  const parts: Buffer[] = []
+  let size = 0
+  for await (const chunk of r.body as AsyncIterable<Uint8Array>) {
+    size += chunk.length
+    if (size > ZIP_MAX) throw new OpError(`${shown} is over ${ZIP_MAX >> 20} MB`, 413)
+    parts.push(Buffer.from(chunk))
+  }
+  const buf = Buffer.concat(parts)
+  const got = crypto.createHash("sha256").update(buf).digest("hex")
+  if (got !== sha256) throw new OpError(`${shown} isn't the file its #sha256 names (it's ${got}): not installed`, 422)
+  let entries: Map<string, () => Buffer>
+  try { entries = unzip(buf, UNZIPPED_MAX) } catch (e) { throw new OpError(`${shown} isn't a zip that can be read: ${messageOf(e)}`, 422) }
+  if (entries.size > ENTRIES_MAX) throw new OpError(`${shown} has over ${ENTRIES_MAX} files`, 422)
+  const names = [...entries.keys()]
+  // (and a name Windows writes as another file: a trailing dot or space, a drive's or a stream's colon)
+  const bad = names.find((n) => n.startsWith("/") || n.includes("\\") || n.split("/").some((p) => p === ".." || p === "." || /[. ]$|[:<>"|?*\x00-\x1f]/.test(p)))
+  if (bad) throw new OpError(`${shown} has a file outside its folder: ${bad}`, 422)
+  const tops = new Set(names.map((n) => n.split("/")[0]))
+  const strip = !entries.has("manifest.json") && tops.size === 1 && entries.has(`${[...tops][0]}/manifest.json`) ? `${[...tops][0]}/` : ""
+  let total = 0
+  for (const [name, read] of entries) {
+    const rel = name.slice(strip.length)
+    if (!rel) continue
+    let bytes: Buffer
+    try { bytes = read() } catch (e) { throw new OpError(`${shown}: ${messageOf(e)}`, 422) }
+    total += bytes.length
+    if (total > UNZIPPED_MAX) throw new OpError(`${shown} unpacks to over ${UNZIPPED_MAX >> 20} MB`, 422)
+    const out = path.join(to, ...rel.split("/"))
+    fs.mkdirSync(path.dirname(out), { recursive: true })
+    fs.writeFileSync(out, bytes)
+  }
+  return to
+}
+
+export function readLock(vault: Vault): Record<string, Locked> {
+  const o = vault.config(LOCK)
+  return Object.fromEntries(Object.entries(o).filter(([, v]) => v && typeof v === "object" && typeof (v as Item).source === "string")) as Record<string, Locked>
+}
+
+export function asLocked(dir: string, l: Locked, now?: string) {
+  try { return (now ?? digestOf(dir).content) === l.hash || digestOf(dir, true).content === l.hash } catch { return false }
+}
+
+function writeLock(vault: Vault, id: string, entry: Locked | null) {
+  let cur: Item = {}
+  try { cur = vault.readConfig(LOCK) ?? {} } catch { throw new OpError(".union/plugins-lock.json doesn't read: not overwriting it (fix it, or try again)", 409) }
+  const next = { ...cur }
+  if (entry) next[id] = entry; else delete next[id]
+  if (!Object.keys(next).length) vault.removeConfig(LOCK)
+  else vault.setConfig(LOCK, Object.fromEntries(Object.entries(next).sort(([a], [b]) => a.localeCompare(b))))
+}
+
+
+export function place(vault: Vault, f: Fetched, src: Source, change?: { how: Update["how"]; notes: string[]; skip?: string }, moved?: boolean): Locked {
+  const was = readLock(vault)[f.id]
+  const root = vault.abs(DIR), target = path.join(root, f.id)
+  const fresh = path.join(root, `.${f.id}.new`), old = path.join(root, `.${f.id}.old`)
+  fs.rmSync(fresh, { recursive: true, force: true })
+  fs.rmSync(old, { recursive: true, force: true })
+  fs.mkdirSync(root, { recursive: true })
+  fs.cpSync(f.dir, fresh, { recursive: true })
+  const settings = fs.existsSync(target) ? fs.readdirSync(target).filter((f) => settingsFile(f) && !fs.existsSync(path.join(fresh, f))) : []
+  for (const f of [...settings, ...userFilesOf(fresh)]) {
+    if (!fs.existsSync(path.join(target, f))) continue
+    fs.mkdirSync(path.dirname(path.join(fresh, f)), { recursive: true })
+    fs.copyFileSync(path.join(target, f), path.join(fresh, f))
+  }
+  if (fs.existsSync(target)) fs.renameSync(target, old)
+  fs.renameSync(fresh, target)
+  fs.rmSync(old, { recursive: true, force: true })
+  const version = f.manifest.version ?? ""
+  const history = [...(was?.history ?? []), ...(change && was ? [{ from: was.version, to: version, at: new Date().toISOString(), how: change.how, notes: change.notes }] : [])]
+  const entry: Locked = { source: src.given, repo: src.repo ?? f.manifest.repo ?? null, tag: f.tag, commit: f.commit,
+    version, hash: digestOf(target).content, installed: today(), ...(history.length ? { history: history.slice(-HISTORY_MAX) } : {}),
+    ...(change?.skip ? { skip: change.skip } : {}), ...(moved ?? was?.moved ? { moved: true as const } : {}) }
+  writeLock(vault, f.id, entry)
+  return entry
+}
+
+export function unlock(vault: Vault, id: string) {
+  if (readLock(vault)[id]) writeLock(vault, id, null)
+}
+
+export function diff(installed: string, next: string, was: Item, now: Item) {
+  const a = digestOf(installed).files, b = digestOf(next).files
+  const files = [...new Set([...Object.keys(a), ...Object.keys(b)])].filter((f) => a[f] !== b[f]).sort()
+    .map((f) => `${f in a ? (f in b ? "changed" : "removed") : "added"} ${f}`)
+  const d0 = disclosuresOf(was), d1 = disclosuresOf(now)
+  const disclosures: string[] = []
+  const hosts0 = d0.network ?? [], hosts1 = d1.network ?? []
+  const host = (h: string) => (h === "*" ? "any host you set in its settings" : h)
+  for (const h of hosts1) if (!hosts0.includes(h)) disclosures.push(`now talks to ${host(h)}`)
+  for (const h of hosts0) if (!hosts1.includes(h)) disclosures.push(`no longer talks to ${host(h)}`)
+  for (const k of ["shell", "outsideVault", "clipboard"] as const) if (!!d0[k] !== !!d1[k]) disclosures.push(`${d1[k] ? "now" : "no longer"} ${DISCLOSURES[k]}`)
+  return { files, disclosures }
+}
+
+export async function releaseNotes(src: Source, from: string | null, to: string | null): Promise<string[]> {
+  if (!src.url || !from || !to || from === to) return []
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "union-notes-"))
+  try {
+    await git(["clone", "--quiet", "--bare", "--filter=blob:none", src.url, tmp])
+    const out = await git(["log", "--reverse", "--format=%s", `${from}..${to}`, ...(src.dir ? ["--", src.dir] : [])], tmp)
+    return notesOf(out.split("\n").filter(Boolean))
+  } catch {
+    return []
+  } finally {
+    removeTree(tmp)
+  }
+}
+
+export async function tagOf(src: Source, version: string) {
+  return src.url ? (await tagsOf(src.url, src.dir)).find((t) => tagVersion(t) === version) ?? null : null
+}
+
+export async function newer(l: Locked): Promise<{ tag: string | null; commit: string | null } | null> {
+  const src = parseSource(l.source)
+  if (src.folder) return { tag: null, commit: null }
+  if (src.archive) return null
+  if (!src.url) return null
+  if (l.tag) {
+    const latest = (await tagsOf(src.url, src.dir))[0]
+    return latest && compareVersions(tagVersion(latest), l.version)! > 0 ? { tag: latest, commit: null } : null
+  }
+  const head = await headOf(src.url)
+  return head && head !== l.commit ? { tag: null, commit: head } : null
+}

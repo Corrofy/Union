@@ -1,0 +1,8 @@
+import { definePlugin } from "@union"
+import "./genui.css"
+import { GenUiFence } from "./GenUi"
+import { ChartFence } from "./ChartFence"
+
+export default definePlugin({
+  fences: { genui: (ctx) => <GenUiFence {...ctx} />, chart: (ctx) => <ChartFence {...ctx} /> },
+})

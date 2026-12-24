@@ -1,0 +1,83 @@
+import AppIntents
+import Foundation
+
+/// What widgets, controls, shortcuts and links ask the app for, as a `union://` address; all but `record` are done
+/// by the server's page (phoneapp.ts takeLinks).
+enum Links {
+    static let record = URL(string: "union://record")!
+    static func command(_ id: String) -> URL { URL(string: "union://command/\(id)")! }
+    static func open(_ path: String) -> URL {
+        URL(string: "union://open/" + (path.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? ""))!
+    }
+
+    /// The app hears of an address asked for (AppViewController); the last one waits in `pending` until it's taken.
+    static let asked = Notification.Name("UnionLinkAsked")
+    @MainActor static var pending: URL?
+
+    @MainActor static func ask(_ url: URL) {
+        guard url.scheme == "union" else { return }
+        pending = url
+        NotificationCenter.default.post(name: asked, object: nil)
+    }
+}
+
+/// What a widget, a control or a shortcut can open the app to do.
+enum UnionAction: String, AppEnum {
+    case voiceNote, newNote, dailyNote, search, openNote
+
+    static let typeDisplayRepresentation: TypeDisplayRepresentation = "Action"
+    static let caseDisplayRepresentations: [UnionAction: DisplayRepresentation] = [
+        .voiceNote: DisplayRepresentation(title: "Voice note", image: .init(systemName: "mic.fill")),
+        .newNote: DisplayRepresentation(title: "New note", image: .init(systemName: "square.and.pencil")),
+        .dailyNote: DisplayRepresentation(title: "Daily note", image: .init(systemName: "calendar")),
+        .search: DisplayRepresentation(title: "Search", image: .init(systemName: "magnifyingglass")),
+        .openNote: DisplayRepresentation(title: "Open a note", image: .init(systemName: "doc.text")),
+    ]
+
+    var title: String {
+        switch self {
+        case .voiceNote: "Voice note"
+        case .newNote: "New note"
+        case .dailyNote: "Daily note"
+        case .search: "Search"
+        case .openNote: "Open a note"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .voiceNote: "mic.fill"
+        case .newNote: "square.and.pencil"
+        case .dailyNote: "calendar"
+        case .search: "magnifyingglass"
+        case .openNote: "doc.text"
+        }
+    }
+
+    var url: URL {
+        switch self {
+        case .voiceNote: Links.record
+        case .newNote: Links.command("file:new")
+        case .dailyNote: Links.command("daily-notes:today")
+        case .search: Links.command("search:open-tab")
+        case .openNote: Links.command("switcher:open")
+        }
+    }
+}
+
+/// Open the app to do something. In both targets: the system runs it in the app (openAppWhenRun), wherever it's asked.
+struct OpenUnion: AppIntent {
+    static let title: LocalizedStringResource = "Open Union"
+    static let description = IntentDescription("Record a voice note, write a new note, open today's daily note, search or open a note.")
+    static let openAppWhenRun = true
+
+    @Parameter(title: "Action", default: .voiceNote) var action: UnionAction
+
+    init() {}
+    init(_ action: UnionAction) { self.action = action }
+
+    @MainActor func perform() async throws -> some IntentResult {
+        Links.ask(action.url)
+        return .result()
+    }
+}

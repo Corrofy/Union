@@ -1,0 +1,51 @@
+{
+  "disabled": [],
+  "enabled": [
+    "ai-import",
+    "audio-recorder",
+    "books",
+    "calendar",
+    "health",
+    "learning",
+    "lessons",
+    "logs",
+    "notes",
+    "people",
+    "people-map",
+    "projects",
+    "today",
+    "web-viewer"
+  ],
+  "install": {
+    "books": {
+      "name": "Books",
+      "source": "Union/plugins/books",
+      "tag": "books/v1.0.0"
+    },
+    "health": {
+      "name": "Health",
+      "source": "Union/plugins/health",
+      "tag": "health/v1.0.0"
+    },
+    "learning": {
+      "name": "Learning",
+      "source": "Union/plugins/learning",
+      "tag": "learning/v1.0.0"
+    },
+    "lessons": {
+      "name": "Lessons",
+      "source": "Union/plugins/lessons",
+      "tag": "lessons/v1.0.0"
+    },
+    "projects": {
+      "name": "Projects",
+      "source": "Union/plugins/projects",
+      "tag": "projects/v1.0.0"
+    },
+    "today": {
+      "name": "Today",
+      "source": "Union/plugins/today",
+      "tag": "today/v1.0.0"
+    }
+  }
+}

@@ -1,0 +1,21 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Union
+GenericName=Markdown vault
+Comment=Open a folder of Markdown notes, local-first and offline
+# One argument, and it may be a URL: %u covers the shapes the command line takes — a vault
+# folder, a file inside one, and a union:// URI. tools/linux-desktop/install.sh rewrites this
+# line to the absolute path when the binary is not on PATH, which is the case for the archive.
+Exec=union %u
+Icon=union
+Terminal=false
+Categories=Office;Utility;TextEditor;
+Keywords=notes;markdown;vault;wiki;zettelkasten;knowledge;
+# inode/directory puts Union in a file manager's "Open With" for a folder, which is the shape a
+# vault has; text/markdown does the same for a note. x-scheme-handler/union is Union's own URI scheme.
+MimeType=inode/directory;text/markdown;text/csv;text/html;text/plain;x-scheme-handler/union;
+StartupNotify=true
+# Electron sets this as the Wayland app_id and the X11 WM_CLASS; it ties the running window
+# to this entry, and so to the icon, in the task bar.
+StartupWMClass=union

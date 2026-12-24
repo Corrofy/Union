@@ -1,0 +1,28 @@
+# Union's plugin check, for a plugin's own repository: its manifest, imports, commands and blocks as the app checks
+# a vault plugin, and on a version tag that its manifest says that version and its repo. Fails the job on a problem.
+#   - uses: actions/checkout@v4
+#   - uses: Union/union/tools/plugin-action@main
+name: Union plugin check
+description: Checks a Union plugin's repository the way the app checks a vault plugin before loading or installing it.
+inputs:
+  path:
+    description: The plugin's folder (where its manifest.json is)
+    default: "."
+  union-ref:
+    description: The Union version (a branch or tag) to check against
+    default: main
+runs:
+  using: composite
+  steps:
+    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      with: { repository: Union/union, ref: "${{ inputs.union-ref }}", path: .union-app }
+    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      with: { node-version: 24, cache: npm, cache-dependency-path: .union-app/package-lock.json }
+    - shell: bash
+      run: npm ci --ignore-scripts --no-audit --no-fund --prefix .union-app
+    - shell: bash
+      env: { PLUGIN: "${{ inputs.path }}", REF: "${{ github.ref }}", REF_TYPE: "${{ github.ref_type }}" }
+      run: |
+        tag=""
+        if [ "$REF_TYPE" = tag ]; then tag="${REF#refs/tags/}"; fi
+        node .union-app/tools/check_plugins.ts --plugin "$PLUGIN" ${tag:+--tag "$tag"}
